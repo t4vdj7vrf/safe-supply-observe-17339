@@ -1,0 +1,19 @@
+{
+  "carriers": 2,
+  "events": 264,
+  "kinds": {
+    "asn_sent": 40,
+    "carrier_pickup": 64,
+    "delivered": 40,
+    "inventory_reserved": 40,
+    "po_confirmed": 40,
+    "warehouse_received": 40
+  },
+  "orders": 40,
+  "seed": 17339,
+  "sha256": "bddca7645aee81bee056e9f66bc18e53e4c317d31de77dd4e26bd229f89f78f4",
+  "skew_sec": 180,
+  "suppliers": 4,
+  "synthetic": true,
+  "warehouses": 3
+}
