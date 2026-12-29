@@ -1,0 +1,41 @@
+id: safe-supply-observe-17339
+title: Supply chain observability under duplicate, late, and skewed events
+category: B4 harbor task
+domain: supply chain collaboration
+difficulty: hard
+language: python
+seed: 17339
+stages:
+  - id: M1
+    name: Event contract and seed freeze
+    change: Schema, idempotency key, causal order, dirty data inventory
+  - id: M2
+    name: Ingest and trace rebuild
+    change: Dedupe, clock correction, dwell, snapshot rollback
+  - id: M3
+    name: Metrics, alerts, and grading
+    change: Low cardinality buckets, SLO burn, versioned alerts, tests
+  - id: M4
+    name: Mutation, trial, and audit
+    change: Mutants, negative controls, isolated trial, provenance
+environment:
+  workspace: workspace
+  containers: docker-compose.yml
+  network: none at run time
+solution:
+  solve_script: solution/solve.sh
+  reference_patch: solution/reference.patch
+  alternative_patch: solution/alt_impl.patch
+tests:
+  behaviour: tests/test_outputs.py
+  anti_cheat: tests/test_anti_cheat.py
+  runner: python3 -m unittest discover -s tests
+verification:
+  command: bash checks/verify.sh
+resources:
+  cpus: 2
+  memory_gb: 4
+timeouts:
+  solve_seconds: 7200
+  verify_seconds: 600
+license: MIT

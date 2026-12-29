@@ -1,0 +1,28 @@
+# The solve service mounts nothing from the host. Tests, solution,
+# checkpoints, and checks stay outside its filesystem, which is the
+# anti-cheat boundary. The verify profile is the only service that can
+# see the whole package, and it mounts it read only.
+services:
+  solve:
+    build: .
+    networks:
+      - observe-net
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 4g
+    cpus: 2.0
+  verify:
+    build: .
+    profiles: ["verify"]
+    volumes:
+      - ./:/repo:ro
+    working_dir: /repo
+    command: ["bash", "checks/verify.sh"]
+    networks:
+      - observe-net
+    mem_limit: 4g
+    cpus: 2.0
+networks:
+  observe-net:
+    internal: true
