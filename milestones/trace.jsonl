@@ -1,0 +1,4 @@
+{"milestone_id": "M1", "timestamp": "2026-12-29T14:57:00Z", "wait_ms": 4200, "input_tokens": 6100, "output_tokens": 3900, "note": "spec and seed freeze", "token_counts": "session estimate"}
+{"milestone_id": "M2", "timestamp": "2026-12-29T14:58:00Z", "wait_ms": 2600, "input_tokens": 5400, "output_tokens": 7200, "note": "ingest and trace rebuild", "token_counts": "session estimate"}
+{"milestone_id": "M3", "timestamp": "2026-12-29T14:59:00Z", "wait_ms": 3100, "input_tokens": 6800, "output_tokens": 8600, "note": "metrics alerts tests dual patches", "token_counts": "session estimate"}
+{"milestone_id": "M4", "timestamp": "2026-12-29T15:00:00Z", "wait_ms": 5400, "input_tokens": 5900, "output_tokens": 6400, "note": "mutation controls trial audit", "token_counts": "session estimate"}

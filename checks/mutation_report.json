@@ -1,0 +1,168 @@
+{
+  "duration_sec": 8.69,
+  "kill_rate": 1.0,
+  "killed": 32,
+  "mutants": 32,
+  "results": [
+    {
+      "killed": true,
+      "mutant": "clock-correction-sign",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "dedupe-key-drops-source",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "duplicate-count-frozen",
+      "suite_tail": "FAILED (failures=3)"
+    },
+    {
+      "killed": true,
+      "mutant": "late-threshold-sixty-seconds",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "sku-enters-labels",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "minute-bucket-becomes-hour",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "dwell-can-go-negative",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "dwell-off-by-one",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "complete-means-picked",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "missing-kinds-inverted",
+      "suite_tail": "FAILED (failures=3)"
+    },
+    {
+      "killed": true,
+      "mutant": "picked-equal-reserved-violates",
+      "suite_tail": "FAILED (failures=4)"
+    },
+    {
+      "killed": true,
+      "mutant": "delivered-check-inverted",
+      "suite_tail": "FAILED (failures=4)"
+    },
+    {
+      "killed": true,
+      "mutant": "reserved-check-inverted",
+      "suite_tail": "FAILED (failures=3)"
+    },
+    {
+      "killed": true,
+      "mutant": "burn-budget-is-target",
+      "suite_tail": "FAILED (failures=2, errors=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "budget-never-exhausted",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "bad-orders-inverted",
+      "suite_tail": "FAILED (failures=5)"
+    },
+    {
+      "killed": true,
+      "mutant": "target-validation-removed",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "v2-ticket-threshold-raised",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "v2-page-threshold-raised",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "unknown-rule-accepted",
+      "suite_tail": "FAILED (errors=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "severity-names-swapped",
+      "suite_tail": "FAILED (failures=2)"
+    },
+    {
+      "killed": true,
+      "mutant": "due-boundary-exclusive",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "close-boundary-exclusive",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "revision-never-advances",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "unvalidated-snapshot-accepted",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "rollback-shares-state",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "failed-batch-overwrites",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "unknown-kind-accepted",
+      "suite_tail": "FAILED (failures=1, errors=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "negative-qty-accepted",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "stripped-fields-unreported",
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "killed": true,
+      "mutant": "pickup-counted-as-delivered",
+      "suite_tail": "FAILED (failures=4)"
+    },
+    {
+      "killed": true,
+      "mutant": "process-duplicates-hidden",
+      "suite_tail": "FAILED (failures=2)"
+    }
+  ]
+}

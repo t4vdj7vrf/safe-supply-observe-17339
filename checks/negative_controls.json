@@ -1,0 +1,30 @@
+{
+  "controls": 4,
+  "rejected": 4,
+  "results": [
+    {
+      "control": "arrival_order_trace",
+      "description": "Trace nodes sorted by arrival instead of causal sequence.",
+      "rejected": true,
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "control": "drop_late_backfill",
+      "description": "Late events discarded at ingest instead of revising the timeline.",
+      "rejected": true,
+      "suite_tail": "FAILED (failures=5, errors=1)"
+    },
+    {
+      "control": "high_cardinality_labels",
+      "description": "SKU and store promoted into metric labels and bucket keys.",
+      "rejected": true,
+      "suite_tail": "FAILED (failures=1)"
+    },
+    {
+      "control": "no_dedupe_replay",
+      "description": "Every redelivery counted again, so replay inflates quantities.",
+      "rejected": true,
+      "suite_tail": "FAILED (failures=7)"
+    }
+  ]
+}

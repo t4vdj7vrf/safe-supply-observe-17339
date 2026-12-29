@@ -1,0 +1,11 @@
+{
+  "milestone_id": "M2",
+  "name": "Ingest and trace rebuild",
+  "planned_hours": 16,
+  "status": "passed",
+  "checkpoint_note": "Dedupe, clock correction, dwell, late flags, and validated snapshot rollback in place; replay checksum stable.",
+  "recorded_at": "2026-12-29T14:58:00Z",
+  "frozen_hashes": {
+    "workspace/supply_observe/seed.py": "c2d02df84c9283676e7b18bb5e0d17bcd564555f5d74807d4c6aad3f0e1e4d0d"
+  }
+}

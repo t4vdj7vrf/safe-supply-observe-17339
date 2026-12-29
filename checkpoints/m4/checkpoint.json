@@ -1,0 +1,12 @@
+{
+  "milestone_id": "M4",
+  "name": "Mutation, trial, and audit",
+  "planned_hours": 12,
+  "status": "passed",
+  "checkpoint_note": "Mutants, negative controls, isolated trial, anti-cheat audit, SPDX inventory, and checksum manifest.",
+  "recorded_at": "2026-12-29T15:00:00Z",
+  "frozen_hashes": {
+    "NOTICE_AND_PROVENANCE.md": "bb2aa4ffabc04070a57c70ea773976dfec34e38ba56c8a4b497f3d787e4e6c2b",
+    "docs/dependency_graph.md": "1c3f0b11fae5c42d156ac5c1e8873c48b96f482dfa15777559f6281731bb3439"
+  }
+}

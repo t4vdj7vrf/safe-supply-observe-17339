@@ -1,0 +1,12 @@
+{
+  "milestone_id": "M3",
+  "name": "Metrics, alerts, and grading",
+  "planned_hours": 14,
+  "status": "passed",
+  "checkpoint_note": "Low cardinality buckets, conservation, versioned burn alerts, behaviour tests, nop baseline, and alternative implementation.",
+  "recorded_at": "2026-12-29T14:59:00Z",
+  "frozen_hashes": {
+    "task.yaml": "79922ff6238c0282758ab54000eda1c61750332bd29dc4404b384c348be389f2",
+    "requirements.txt": "979ce722361b8537d17af4ff4909fb35a47a0521f0371756544e858759e691f7"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "milestones": [
+    {
+      "id": "M1",
+      "name": "Event contract and seed freeze",
+      "planned_hours": 12,
+      "checkpoint": "checkpoints/m1/checkpoint.json"
+    },
+    {
+      "id": "M2",
+      "name": "Ingest and trace rebuild",
+      "planned_hours": 16,
+      "checkpoint": "checkpoints/m2/checkpoint.json"
+    },
+    {
+      "id": "M3",
+      "name": "Metrics, alerts, and grading",
+      "planned_hours": 14,
+      "checkpoint": "checkpoints/m3/checkpoint.json"
+    },
+    {
+      "id": "M4",
+      "name": "Mutation, trial, and audit",
+      "planned_hours": 12,
+      "checkpoint": "checkpoints/m4/checkpoint.json"
+    }
+  ],
+  "edges": [
+    {
+      "from": "M1",
+      "to": "M2"
+    },
+    {
+      "from": "M2",
+      "to": "M3"
+    },
+    {
+      "from": "M3",
+      "to": "M4"
+    },
+    {
+      "from": "M1",
+      "to": "M3"
+    }
+  ]
+}

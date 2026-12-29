@@ -1,0 +1,25 @@
+{
+  "acyclic": true,
+  "checkpoints": {
+    "M1": "passed",
+    "M2": "passed",
+    "M3": "passed",
+    "M4": "passed"
+  },
+  "frozen_hashes_match": true,
+  "milestones": [
+    "M1",
+    "M2",
+    "M3",
+    "M4"
+  ],
+  "planned_hours": 54,
+  "topological_order": [
+    "M1",
+    "M2",
+    "M3",
+    "M4"
+  ],
+  "trace_fields_ok": true,
+  "trace_lines": 4
+}

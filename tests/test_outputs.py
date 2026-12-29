@@ -99,6 +99,13 @@ class TraceTests(unittest.TestCase):
         self.assertTrue(trace["complete"])
         self.assertEqual(trace["missing_kinds"], [])
 
+    def test_arrival_order_never_reorders_trace(self):
+        events = full_order()
+        for index, event in enumerate(events):
+            event["arrived_at"] = 900000 - index * 1000
+        trace = p.build_traces(events)["ord-1"]
+        self.assertEqual([n["kind"] for n in trace["nodes"]], list(p.KINDS))
+
     def test_dwell_is_gap_to_next_node(self):
         trace = p.build_traces(full_order())["ord-1"]
         self.assertEqual([n["dwell_sec"] for n in trace["nodes"]],
@@ -148,6 +155,15 @@ class MetricTests(unittest.TestCase):
         events = generate_events()
         buckets = p.minute_metrics(events)
         self.assertEqual(sum(buckets.values()), p.ingest(events)["accepted"])
+
+    def test_minute_granularity(self):
+        a = ev(at=3600, event_id="m1")
+        b = ev(at=3661, event_id="m2", seq=2)
+        c = ev(at=3630, event_id="m3", seq=3)
+        buckets = p.minute_metrics([a, b, c])
+        self.assertEqual(len(buckets), 2)
+        self.assertEqual(sorted(buckets.values()), [1, 2])
+        self.assertEqual(p.metric_labels(a)["supplier"], "sup-north")
 
     def test_cardinality_report_names_stripped_fields(self):
         report = p.cardinality_report(generate_events())
@@ -247,6 +263,18 @@ class TimelineTests(unittest.TestCase):
         self.assertEqual(len(second["nodes"]), 6)
         self.assertEqual(second["backfilled_event_ids"], [events[-1]["event_id"]])
 
+    def test_delivery_exactly_at_due_is_on_time(self):
+        events = full_order(due=1000 + 5 * 3600)
+        result = p.evaluate_alerts(events, rule_version="v2")
+        self.assertEqual(result["slo"]["bad"], 0)
+
+    def test_arrival_exactly_at_close_is_original(self):
+        events = full_order()
+        closed = events[-1]["arrived_at"]
+        timeline = p.incident_timeline(events, "ord-1", closed)
+        self.assertEqual(timeline["current_revision"], 1)
+        self.assertEqual(len(timeline["revisions"][0]["nodes"]), 6)
+
     def test_no_backfill_single_revision(self):
         events = full_order()
         timeline = p.incident_timeline(events, "ord-1", 10 ** 9)
@@ -302,6 +330,18 @@ class ProcessAndSnapshotTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.apply_batch(store, "snap", [ev(kind="teleported")])
         self.assertEqual(store.rollback("snap")["checksum"], good["checksum"])
+
+    def test_seed_late_nodes_are_only_backfilled_deliveries(self):
+        traces = p.build_traces(generate_events())
+        late = [node for trace in traces.values()
+                for node in trace["nodes"] if node["late"]]
+        self.assertEqual(len(late), 4)
+        self.assertTrue(all(node["kind"] == "delivered" for node in late))
+
+    def test_picked_but_undelivered_is_incomplete(self):
+        trace = p.build_traces(full_order()[:5])["ord-1"]
+        self.assertFalse(trace["complete"])
+        self.assertEqual(trace["missing_kinds"], ["delivered"])
 
     def test_seed_manifest_deterministic(self):
         first = seed_manifest()

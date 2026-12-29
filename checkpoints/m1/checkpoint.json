@@ -1,0 +1,12 @@
+{
+  "milestone_id": "M1",
+  "name": "Event contract and seed freeze",
+  "planned_hours": 12,
+  "status": "passed",
+  "checkpoint_note": "Schema, idempotency key, causal order, and dirty data inventory frozen; seed manifest reproduces.",
+  "recorded_at": "2026-12-29T14:57:00Z",
+  "frozen_hashes": {
+    "instruction.md": "0b48a683bf1320cc453d8fc18c59e588e6362aad59ac5c1cdedf2cde9772515a",
+    "data/seed_manifest.json": "cdb190712e7f58c74016e47be9d39927f77630573766ffdf61a707df1db584de"
+  }
+}
