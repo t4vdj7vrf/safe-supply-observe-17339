@@ -1,7 +1,8 @@
 """Replay the M1 to M4 milestone records.
 
-Checks that the dependency graph is acyclic, every checkpoint file
-exists and names its milestone, the trace carries one timed line per
+Checks that the dependency graph is acyclic, every checkpoint entry
+points at an existing directory holding a checkpoint.json record that
+names its milestone, the trace carries one timed line per
 milestone with wait and token fields, and checkpoint hashes still
 match the files they froze.
 """
@@ -43,8 +44,17 @@ def main():
     checkpoints = {}
     hashes_ok = True
     for node in dag["milestones"]:
-        path = ROOT / node["checkpoint"]
-        record = json.loads(path.read_text(encoding="utf-8"))
+        # The DAG checkpoint field names a directory; the record lives
+        # in checkpoint.json inside it. A file path here is a defect.
+        directory = ROOT / node["checkpoint"]
+        record_path = directory / "checkpoint.json"
+        if not directory.is_dir() or not record_path.is_file():
+            checkpoints[node["id"]] = "missing"
+            hashes_ok = False
+            continue
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        if record.get("milestone_id") != node["id"]:
+            hashes_ok = False
         checkpoints[node["id"]] = record["status"]
         for rel, expected in record.get("frozen_hashes", {}).items():
             if sha256_of(ROOT / rel) != expected:
