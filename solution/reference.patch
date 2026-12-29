@@ -1,0 +1,453 @@
+--- a/supply_observe/pipeline.py
++++ b/supply_observe/pipeline.py
+@@ -1,9 +1,12 @@
+-"""Baseline observability pipeline.
+-
+-This is the starting point handed to the solver. It counts what arrives
+-in arrival order and trusts every stamp at face value, which is exactly
+-how the three feeds disagree in production. The task is to replace the
+-naive behaviour below with the invariants in instruction.md.
++"""Reference observability pipeline.
++
++Fault modes drive the design. Duplicate deliveries are absorbed by the
++(source, event_id) idempotency key. Trace order follows causality, not
++arrival, so a fast warehouse clock cannot move receipt before dispatch.
++Metric labels are kept low cardinality by construction. Alerts are
++recomputed under a named rule version instead of flipped in place, late
++backfills revise a timeline without rewriting its closed revision, and
++only validated snapshots can be rolled back to.
+ """
+ 
+ import copy
+@@ -18,59 +21,132 @@
+     "carrier_pickup",
+     "delivered",
+ )
++KIND_RANK = {kind: rank for rank, kind in enumerate(KINDS)}
++LOW_CARDINALITY_LABELS = ("kind", "warehouse", "carrier", "supplier")
++HIGH_CARDINALITY_FIELDS = ("sku", "store", "order_id", "event_id")
++LATE_THRESHOLD_SEC = 86400
++REQUIRED_FIELDS = (
++    "source",
++    "event_id",
++    "order_id",
++    "kind",
++    "occurred_at",
++    "arrived_at",
++    "causal_seq",
++)
++RULE_VERSIONS = {
++    "v1": {"page_burn": 4.0, "ticket_burn": 2.0},
++    "v2": {"page_burn": 3.0, "ticket_burn": 1.5},
++}
++SLO_TARGET = 0.99
+ 
+ 
+ def corrected_time(event):
+-    return int(event["occurred_at"])
++    return int(event["occurred_at"]) - int(event.get("clock_offset_sec") or 0)
++
++
++def _validate(event):
++    if not isinstance(event, dict):
++        return "event is not a dict"
++    for field in REQUIRED_FIELDS:
++        if field not in event or event[field] is None:
++            return "missing field %s" % field
++    if event["kind"] not in KIND_RANK:
++        return "unknown kind %s" % event["kind"]
++    if int(event.get("qty") or 0) < 0:
++        return "negative qty"
++    if int(event["causal_seq"]) < 1:
++        return "causal_seq below 1"
++    return None
+ 
+ 
+ def ingest(events):
+-    accepted = sorted(events, key=lambda e: e.get("arrived_at", 0))
++    seen = set()
++    accepted = []
++    rejected = []
++    duplicates = 0
++    for event in events:
++        problem = _validate(event)
++        if problem is not None:
++            rejected.append({"event": event, "reason": problem})
++            continue
++        key = (event["source"], event["event_id"])
++        if key in seen:
++            duplicates += 1
++            continue
++        seen.add(key)
++        accepted.append(event)
++    accepted.sort(
++        key=lambda e: (
++            corrected_time(e),
++            int(e["causal_seq"]),
++            e["source"],
++            e["event_id"],
++        )
++    )
+     return {
+         "events": accepted,
+         "accepted": len(accepted),
+-        "duplicates": 0,
+-        "rejected": [],
++        "duplicates": duplicates,
++        "rejected": rejected,
++    }
++
++
++def _node(event):
++    corrected = corrected_time(event)
++    arrived = int(event["arrived_at"])
++    return {
++        "kind": event["kind"],
++        "event_id": event["event_id"],
++        "source": event["source"],
++        "corrected_at": corrected,
++        "arrived_at": arrived,
++        "causal_seq": int(event["causal_seq"]),
++        "qty": int(event.get("qty") or 0),
++        "dwell_sec": 0,
++        "late": arrived - corrected > LATE_THRESHOLD_SEC,
+     }
+ 
+ 
+ def build_traces(events):
++    grouped = {}
++    for event in ingest(events)["events"]:
++        grouped.setdefault(event["order_id"], []).append(event)
+     traces = {}
+-    for event in ingest(events)["events"]:
+-        trace = traces.setdefault(
+-            event["order_id"],
+-            {"order_id": event["order_id"], "nodes": [], "complete": False},
+-        )
+-        trace["nodes"].append(
+-            {
+-                "kind": event["kind"],
+-                "event_id": event["event_id"],
+-                "corrected_at": corrected_time(event),
+-                "arrived_at": event["arrived_at"],
+-                "qty": event.get("qty", 0),
+-                "dwell_sec": 0,
+-                "late": False,
+-            }
+-        )
+-    for trace in traces.values():
+-        kinds = [node["kind"] for node in trace["nodes"]]
+-        trace["complete"] = "delivered" in kinds
+-        trace["missing_kinds"] = [k for k in KINDS if k not in kinds]
+-        trace["late_event_ids"] = []
+-        trace["first_corrected_at"] = trace["nodes"][0]["corrected_at"]
+-        trace["last_corrected_at"] = trace["nodes"][-1]["corrected_at"]
++    for order_id, order_events in grouped.items():
++        ordered = sorted(
++            order_events,
++            key=lambda e: (
++                int(e["causal_seq"]),
++                corrected_time(e),
++                KIND_RANK[e["kind"]],
++                e["event_id"],
++            ),
++        )
++        nodes = [_node(event) for event in ordered]
++        for position, node in enumerate(nodes):
++            if position + 1 < len(nodes):
++                gap = nodes[position + 1]["corrected_at"] - node["corrected_at"]
++                node["dwell_sec"] = max(0, gap)
++        present = [node["kind"] for node in nodes]
++        traces[order_id] = {
++            "order_id": order_id,
++            "nodes": nodes,
++            "complete": "delivered" in present,
++            "missing_kinds": [kind for kind in KINDS if kind not in present],
++            "late_event_ids": [n["event_id"] for n in nodes if n["late"]],
++            "first_corrected_at": nodes[0]["corrected_at"],
++            "last_corrected_at": nodes[-1]["corrected_at"],
++        }
+     return traces
+ 
+ 
+ def metric_labels(event):
+-    return {
+-        "kind": event.get("kind"),
+-        "warehouse": event.get("warehouse"),
+-        "carrier": event.get("carrier"),
+-        "supplier": event.get("supplier"),
+-        "sku": event.get("sku"),
+-        "store": event.get("store"),
+-    }
++    labels = {}
++    for field in LOW_CARDINALITY_LABELS:
++        if event.get(field) is not None:
++            labels[field] = event[field]
++    return labels
+ 
+ 
+ def minute_metrics(events):
+@@ -78,119 +154,203 @@
+     for event in ingest(events)["events"]:
+         minute = corrected_time(event) // 60
+         labels = metric_labels(event)
+-        key = "%d|kind=%s|warehouse=%s|carrier=%s|sku=%s|store=%s" % (
++        key = "%d|kind=%s|warehouse=%s|carrier=%s" % (
+             minute,
+-            labels["kind"],
+-            labels["warehouse"],
+-            labels["carrier"],
+-            labels["sku"],
+-            labels["store"],
++            labels.get("kind"),
++            labels.get("warehouse"),
++            labels.get("carrier"),
+         )
+         buckets[key] = buckets.get(key, 0) + 1
+     return buckets
+ 
+ 
+ def cardinality_report(events):
++    accepted = ingest(events)["events"]
++    combinations = set()
++    for event in accepted:
++        labels = metric_labels(event)
++        combinations.add(
++            (labels.get("kind"), labels.get("warehouse"), labels.get("carrier"))
++        )
++    stripped = [
++        field
++        for field in HIGH_CARDINALITY_FIELDS
++        if any(event.get(field) is not None for event in accepted)
++    ]
+     return {
+         "series": len(minute_metrics(events)),
+-        "label_combinations": len(minute_metrics(events)),
+-        "stripped_fields": [],
++        "label_combinations": len(combinations),
++        "stripped_fields": stripped,
+     }
+ 
+ 
+ def conservation(events):
+     totals = {}
++    field_by_kind = {
++        "warehouse_received": "received",
++        "inventory_reserved": "reserved",
++        "carrier_pickup": "picked",
++        "delivered": "delivered",
++    }
+     for event in ingest(events)["events"]:
+         row = totals.setdefault(
+             event["order_id"],
+             {"received": 0, "reserved": 0, "picked": 0, "delivered": 0},
+         )
+-        if event["kind"] == "warehouse_received":
+-            row["received"] += event.get("qty", 0)
+-        elif event["kind"] == "inventory_reserved":
+-            row["reserved"] += event.get("qty", 0)
+-        elif event["kind"] == "carrier_pickup":
+-            row["picked"] += event.get("qty", 0)
+-        elif event["kind"] == "delivered":
+-            row["delivered"] += event.get("qty", 0)
+-    return {"orders": totals, "violations": []}
+-
+-
+-def evaluate_slo(orders, target=0.99):
++        field = field_by_kind.get(event["kind"])
++        if field is not None:
++            row[field] += int(event.get("qty") or 0)
++    violations = []
++    for order_id in sorted(totals):
++        row = totals[order_id]
++        if row["reserved"] > row["received"]:
++            violations.append(
++                {"order_id": order_id, "relation": "reserved>received", "row": dict(row)}
++            )
++        if row["picked"] > row["reserved"]:
++            violations.append(
++                {"order_id": order_id, "relation": "picked>reserved", "row": dict(row)}
++            )
++        if row["delivered"] > row["picked"]:
++            violations.append(
++                {"order_id": order_id, "relation": "delivered>picked", "row": dict(row)}
++            )
++    return {"orders": totals, "violations": violations}
++
++
++def evaluate_slo(orders, target=SLO_TARGET):
++    if not 0 < target < 1:
++        raise ValueError("target must lie between 0 and 1")
+     total = len(orders)
+     bad = sum(1 for order in orders if not order.get("on_time"))
+-    ratio = bad / total if total else 0.0
++    bad_ratio = bad / total if total else 0.0
++    budget = 1.0 - target
++    burn_rate = bad_ratio / budget if total else 0.0
+     return {
+         "total": total,
+         "bad": bad,
+-        "bad_ratio": ratio,
+-        "burn_rate": ratio,
+-        "budget_exhausted": ratio > 1,
++        "bad_ratio": round(bad_ratio, 6),
++        "burn_rate": round(burn_rate, 6),
++        "budget_exhausted": burn_rate >= 1.0,
+         "target": target,
+     }
+ 
+ 
+-def evaluate_alerts(events, rule_version="v2"):
++def _order_outcomes(events):
+     traces = build_traces(events)
+-    orders = []
++    due_by_order = {}
++    for event in ingest(events)["events"]:
++        if event.get("due_at") is not None:
++            due_by_order[event["order_id"]] = int(event["due_at"])
++    outcomes = []
+     late = []
+-    for order_id, trace in traces.items():
+-        delivered = [n for n in trace["nodes"] if n["kind"] == "delivered"]
+-        on_time = bool(delivered)
+-        orders.append({"order_id": order_id, "on_time": on_time})
++    for order_id in sorted(traces):
++        delivered = [
++            node for node in traces[order_id]["nodes"] if node["kind"] == "delivered"
++        ]
++        due = due_by_order.get(order_id)
++        on_time = bool(delivered) and (due is None or delivered[-1]["corrected_at"] <= due)
++        outcomes.append({"order_id": order_id, "on_time": on_time})
+         if not on_time:
+             late.append(order_id)
+-    slo = evaluate_slo(orders)
++    return outcomes, late
++
++
++def evaluate_alerts(events, rule_version="v2"):
++    if rule_version not in RULE_VERSIONS:
++        raise ValueError("unknown rule version %s" % rule_version)
++    rules = RULE_VERSIONS[rule_version]
++    outcomes, late = _order_outcomes(events)
++    slo = evaluate_slo(outcomes)
+     alerts = []
+-    if slo["burn_rate"] > 0:
++    if slo["burn_rate"] >= rules["ticket_burn"]:
++        severity = "page" if slo["burn_rate"] >= rules["page_burn"] else "ticket"
+         alerts.append(
+             {
+                 "rule_version": rule_version,
+                 "burn_rate": slo["burn_rate"],
+-                "severity": "ticket",
+-                "late_order_ids": sorted(late),
++                "severity": severity,
++                "late_order_ids": late,
+             }
+         )
+     return {"alerts": alerts, "slo": slo, "rule_version": rule_version}
+ 
+ 
+ def incident_timeline(events, order_id, closed_at):
+-    nodes = [
+-        {"kind": e["kind"], "event_id": e["event_id"], "corrected_at": corrected_time(e)}
+-        for e in ingest(events)["events"]
+-        if e["order_id"] == order_id
++    accepted = [
++        event for event in ingest(events)["events"] if event["order_id"] == order_id
+     ]
++    accepted.sort(
++        key=lambda e: (int(e["causal_seq"]), corrected_time(e), KIND_RANK[e["kind"]])
++    )
++    original = [e for e in accepted if int(e["arrived_at"]) <= int(closed_at)]
++    backfilled = [e for e in accepted if int(e["arrived_at"]) > int(closed_at)]
++
++    def render(revision, rows, backfill_ids):
++        return {
++            "revision": revision,
++            "nodes": [_node(event) for event in rows],
++            "backfilled_event_ids": backfill_ids,
++        }
++
++    revisions = [render(1, original, [])]
++    current = 1
++    if backfilled:
++        revisions.append(
++            render(2, accepted, [event["event_id"] for event in backfilled])
++        )
++        current = 2
+     return {
+         "order_id": order_id,
+-        "closed_at": closed_at,
+-        "revisions": [{"revision": 1, "nodes": nodes, "backfilled_event_ids": []}],
+-        "current_revision": 1,
++        "closed_at": int(closed_at),
++        "revisions": revisions,
++        "current_revision": current,
+     }
+ 
+ 
+ def process(events):
++    intake = ingest(events)
++    accepted = intake["events"]
++    alerts = evaluate_alerts(accepted)
+     result = {
+-        "traces": build_traces(events),
+-        "metrics": minute_metrics(events),
+-        "conservation": conservation(events),
+-        "alerts": evaluate_alerts(events),
+-        "counts": {"accepted": len(events), "duplicates": 0, "rejected": 0},
+-    }
+-    result["slo"] = result["alerts"]["slo"]
+-    canonical = json.dumps(result, sort_keys=True, default=str)
++        "traces": build_traces(accepted),
++        "metrics": minute_metrics(accepted),
++        "cardinality": cardinality_report(accepted),
++        "conservation": conservation(accepted),
++        "alerts": alerts,
++        "slo": alerts["slo"],
++        "counts": {
++            "accepted": intake["accepted"],
++            "duplicates": intake["duplicates"],
++            "rejected": len(intake["rejected"]),
++        },
++    }
++    # The checksum covers the rebuilt account, not delivery bookkeeping,
++    # so replaying a batch cannot change it.
++    canonical_payload = {
++        key: result[key]
++        for key in ("traces", "metrics", "conservation", "slo")
++    }
++    canonical = json.dumps(canonical_payload, sort_keys=True, separators=(",", ":"))
+     result["checksum"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+     return result
+ 
+ 
+ class SnapshotStore:
++    """Validated snapshots only, so rollback is a clean recovery."""
++
+     def __init__(self):
+         self._snapshots = {}
+ 
+     def save(self, name, payload, validated=True):
++        if not validated:
++            raise ValueError("refusing to save an unvalidated snapshot")
+         self._snapshots[name] = copy.deepcopy(payload)
+         return name
+ 
+     def rollback(self, name):
++        if name not in self._snapshots:
++            raise KeyError("unknown snapshot %s" % name)
+         return copy.deepcopy(self._snapshots[name])
+ 
+     def names(self):
+@@ -198,6 +358,9 @@
+ 
+ 
+ def apply_batch(store, name, events):
+-    result = process(events)
++    intake = ingest(events)
++    if intake["rejected"]:
++        raise ValueError("batch rejected %d malformed events" % len(intake["rejected"]))
++    result = process(intake["events"])
+     store.save(name, result, validated=True)
+     return result

@@ -11,4 +11,4 @@ COPY workspace /workspace
 RUN useradd --create-home observer && chown -R observer:observer /workspace
 USER observer
 ENV PYTHONPATH=/workspace
-CMD ["python3", "-m", "supply_observe.seed"]
+CMD ["python3", "-c", "from supply_observe.seed import seed_manifest; import json; print(json.dumps(seed_manifest(), indent=2, sort_keys=True))"]
