@@ -1,10 +1,42 @@
-# The solve service mounts nothing from the host. Tests, solution,
-# checkpoints, and checks stay outside its filesystem, which is the
-# anti-cheat boundary. The verify profile is the only service that can
-# see the whole package, and it mounts it read only.
+# Multi component offline environment. Postgres holds the event,
+# trace, metric, alert, revision, and snapshot tables, initialised from
+# db/init on first start. The solve service mounts nothing from the
+# host, which is the anti-cheat boundary: grading material stays
+# outside its filesystem. The verify profile is the only service that
+# can see the whole package, and it mounts it read only. No service
+# publishes a host port and the network is internal, so the stack runs
+# with no external connectivity. The database holds synthetic data
+# only and uses trust authentication inside the internal network, so
+# no credential is stored in this repository.
 services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: supply_observe
+      POSTGRES_USER: observer
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U observer -d supply_observe"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - observe-net
+    mem_limit: 1g
+    cpus: 1.0
   solve:
     build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SUPPLY_DB_HOST: db
+      SUPPLY_DB_PORT: "5432"
+      SUPPLY_DB_NAME: supply_observe
+      SUPPLY_DB_USER: observer
     networks:
       - observe-net
     read_only: true
@@ -15,6 +47,9 @@ services:
   verify:
     build: .
     profiles: ["verify"]
+    depends_on:
+      db:
+        condition: service_healthy
     volumes:
       - ./:/repo:ro
     working_dir: /repo
@@ -26,3 +61,5 @@ services:
 networks:
   observe-net:
     internal: true
+volumes:
+  pgdata:

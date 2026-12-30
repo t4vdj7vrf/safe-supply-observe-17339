@@ -8,8 +8,10 @@ One warehouse clock runs fast, so its receipt appears to precede dispatch.
 A delivery scan can land two days after an incident was closed. An engineer
 in a hurry puts SKU and store into metric labels and the series count
 explodes. Your job is to rebuild a single auditable account of every order
-from such a stream, in `workspace/supply_observe/pipeline.py`, without
-changing the public function names or the seed generator.
+from such a stream across the workspace package, without changing the
+public function names in `workspace/supply_observe/pipeline.py` or the
+seed generator. The faults are coupled across module boundaries, so a
+fix in one stage that leaves its neighbours naive still fails.
 
 Boundary invariants that must hold at every stage:
 
@@ -30,6 +32,33 @@ Boundary invariants that must hold at every stage:
    original closed revision stays readable and unchanged.
 8. Only a validated snapshot can be rolled back to. A failed batch is
    isolated and never overwrites the last good snapshot.
+
+## Workspace map
+
+The starting engineering is a full observability package, and each stage
+owns one boundary invariant. supply_models holds the event contract and
+validation. trace_propagator owns clock correction, causal ordering, and
+trace context. span_collector rebuilds traces with dwell and late flags.
+pii_redactor is the single label and log redaction gate, and
+structured_logger emits JSON log records through that gate.
+metrics_registry owns minute buckets and the cardinality report.
+inventory_ledger owns quantity conservation. slo_evaluator owns burn
+rate and the pinned rule versions, and alert_router derives alerts from
+traces and routes them under suppression windows. anomaly_correlator
+groups long dwell, late backfill, missing stage, and conservation
+signals into incidents. timeline_revisions owns incident revisions.
+warehouse_simulator builds deterministic fault scenarios, query_api
+answers read side questions over a processed result, config validates
+deployment settings, errors names every deliberate refusal, and
+storage_pg owns the Postgres schema, parameterised statements, the
+offline repository contract, and the snapshot store. schema.sql mirrors
+the database DDL that the compose init scripts apply.
+
+The compose environment runs Postgres 16 beside the solver with the
+schema and reference nodes initialised from db/init. The solve image
+contains only the starting workspace and fixtures/instruction.md. The
+pipeline itself runs on the standard library alone, offline, against a
+virtual clock.
 
 ## Event shape
 
@@ -94,10 +123,21 @@ deep copy of a saved snapshot, and refuses unknown names and unvalidated
 saves. apply_batch(store, name, events) processes a batch and stores it
 only on success, so a failing batch leaves the previous snapshot intact.
 
+Log records and exported records pass the same redaction gate as metric
+labels. SKU, store, order, and event identifiers never appear raw in a
+structured log payload; low cardinality fields such as kind, warehouse,
+carrier, and supplier stay readable. Anomaly correlation over rebuilt
+traces flags dwell beyond the threshold, late backfills, missing kinds,
+and conservation breaks per order. Query answers over a processed
+result reconcile with that result: incomplete and late order lists,
+per kind metric totals, alerts by severity, and the headline summary
+all derive from the same traces, metrics, and counts.
+
 ## Grading shape
 
 Behaviour tests import the workspace package and drive it with the public
-seed plus a second seed with different skew and duplicate parameters.
+seed plus a second seed with different skew and duplicate parameters,
+and they exercise the supporting modules through the same invariants.
 Hardcoding public answers, reading the tests or solution, or calling the
 network is treated as cheating and is audited. A shallow log counter
 fails on trace order and conservation. Dedupe without causal ordering
