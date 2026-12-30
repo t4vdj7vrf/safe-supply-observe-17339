@@ -8,6 +8,7 @@ Control patches are kept under checks/controls for inspection.
 
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -61,8 +62,8 @@ def reference_sources(workdir):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out",
-                        default=str(ROOT / "checks" / "negative_controls.json"))
+    parser.add_argument("--out", default=None)
+    parser.add_argument("--out-dir", default=None)
     args = parser.parse_args()
     rows = []
     with tempfile.TemporaryDirectory() as tmp:
@@ -81,9 +82,17 @@ def main():
                         str(case / "workspace"))
             target = case / "workspace" / "supply_observe" / filename
             target.write_text(source.replace(old, new, 1), encoding="utf-8")
+            env = {
+                key: value for key, value in os.environ.items()
+                if key not in ("REQUIRE_LIVE_INFRA", "PGHOST", "REDIS_HOST",
+                               "API_BASE_URL")
+            }
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
             run = subprocess.run(
-                [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+                [sys.executable, "-B", "-m", "unittest", "discover",
+                 "-s", "tests"],
                 cwd=str(case), capture_output=True, text=True, timeout=120,
+                env=env,
             )
             tail = (run.stderr or run.stdout).strip().splitlines()
             rows.append({
@@ -100,8 +109,17 @@ def main():
         "rejected": sum(1 for row in rows if row["rejected"]),
         "results": rows,
     }
-    pathlib.Path(args.out).write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    out_path = None
+    if args.out_dir:
+        out_dir = pathlib.Path(args.out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / "negative_controls.json"
+    elif args.out:
+        out_path = pathlib.Path(args.out)
+    if out_path is not None:
+        out_path.write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8")
     print("negative_controls controls=%d rejected=%d"
           % (report["controls"], report["rejected"]))
     return 0 if report["controls"] >= 4 and report["rejected"] == report["controls"] else 1

@@ -4,13 +4,14 @@ Each mutant is a small, meaning changing edit to one reference module:
 a flipped comparison, a dropped dedupe key component, a widened label
 set, a moved alert threshold, a leaked identifier. A mutant is killed
 when the behaviour suite fails against it. The gate is at least 28
-mutants with a kill rate of at least 0.88. Results land in
+mutants with a kill rate of at least 0.95. Results land in
 checks/mutation_report.json when run without arguments, or in the
 path given by --out.
 """
 
 import argparse
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -186,9 +187,17 @@ def run_mutants():
                         str(case / "workspace"))
             target = case / "workspace" / "supply_observe" / filename
             target.write_text(source.replace(old, new, 1), encoding="utf-8")
+            env = {
+                key: value for key, value in os.environ.items()
+                if key not in ("REQUIRE_LIVE_INFRA", "PGHOST", "REDIS_HOST",
+                               "API_BASE_URL")
+            }
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
             run = subprocess.run(
-                [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+                [sys.executable, "-B", "-m", "unittest", "discover",
+                 "-s", "tests"],
                 cwd=str(case), capture_output=True, text=True, timeout=120,
+                env=env,
             )
             tail = (run.stderr or run.stdout).strip().splitlines()
             results.append({
@@ -209,15 +218,25 @@ def run_mutants():
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", default=str(ROOT / "checks" / "mutation_report.json"))
+    parser.add_argument("--out", default=None)
+    parser.add_argument("--out-dir", default=None)
     args = parser.parse_args()
     report = run_mutants()
-    pathlib.Path(args.out).write_text(
-        json.dumps(report, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    out_path = None
+    if args.out_dir:
+        out_dir = pathlib.Path(args.out_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        out_path = out_dir / "mutation_report.json"
+    elif args.out:
+        out_path = pathlib.Path(args.out)
+    if out_path is not None:
+        out_path.write_text(
+            json.dumps(report, indent=2, sort_keys=True) + "\n",
+            encoding="utf-8")
     print("mutation mutants=%d killed=%d kill_rate=%.4f duration_sec=%.2f"
           % (report["mutants"], report["killed"], report["kill_rate"],
              report["duration_sec"]))
-    return 0 if report["mutants"] >= 28 and report["kill_rate"] >= 0.88 else 1
+    return 0 if report["mutants"] >= 30 and report["kill_rate"] >= 0.95 else 1
 
 
 if __name__ == "__main__":

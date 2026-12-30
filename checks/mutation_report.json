@@ -1,5 +1,5 @@
 {
-  "duration_sec": 14.02,
+  "duration_sec": 35.71,
   "kill_rate": 1.0,
   "killed": 36,
   "mutants": 36,
@@ -8,217 +8,217 @@
       "file": "trace_propagator.py",
       "killed": true,
       "mutant": "clock-correction-sign",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "trace_propagator.py",
       "killed": true,
       "mutant": "causal-order-becomes-arrival",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "pipeline.py",
       "killed": true,
       "mutant": "ingest-sort-becomes-arrival",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "pipeline.py",
       "killed": true,
       "mutant": "dedupe-key-drops-source",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "pipeline.py",
       "killed": true,
       "mutant": "duplicate-count-frozen",
-      "suite_tail": "FAILED (failures=3)"
+      "suite_tail": "FAILED (failures=3, skipped=1)"
     },
     {
       "file": "span_collector.py",
       "killed": true,
       "mutant": "late-threshold-sixty-seconds",
-      "suite_tail": "FAILED (failures=2)"
+      "suite_tail": "FAILED (failures=2, skipped=1)"
     },
     {
       "file": "pii_redactor.py",
       "killed": true,
       "mutant": "sku-enters-labels",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "pii_redactor.py",
       "killed": true,
       "mutant": "redaction-leaks-identifiers",
-      "suite_tail": "FAILED (failures=2)"
+      "suite_tail": "FAILED (failures=2, skipped=1)"
     },
     {
       "file": "metrics_registry.py",
       "killed": true,
       "mutant": "minute-bucket-becomes-hour",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "span_collector.py",
       "killed": true,
       "mutant": "dwell-can-go-negative",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "span_collector.py",
       "killed": true,
       "mutant": "dwell-off-by-one",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "span_collector.py",
       "killed": true,
       "mutant": "complete-means-picked",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "span_collector.py",
       "killed": true,
       "mutant": "missing-kinds-inverted",
-      "suite_tail": "FAILED (failures=3)"
+      "suite_tail": "FAILED (failures=3, skipped=1)"
     },
     {
       "file": "inventory_ledger.py",
       "killed": true,
       "mutant": "picked-equal-reserved-violates",
-      "suite_tail": "FAILED (failures=5)"
+      "suite_tail": "FAILED (failures=5, skipped=1)"
     },
     {
       "file": "inventory_ledger.py",
       "killed": true,
       "mutant": "delivered-check-inverted",
-      "suite_tail": "FAILED (failures=5)"
+      "suite_tail": "FAILED (failures=5, skipped=1)"
     },
     {
       "file": "inventory_ledger.py",
       "killed": true,
       "mutant": "reserved-check-inverted",
-      "suite_tail": "FAILED (failures=4)"
+      "suite_tail": "FAILED (failures=4, skipped=1)"
     },
     {
       "file": "slo_evaluator.py",
       "killed": true,
       "mutant": "burn-budget-is-target",
-      "suite_tail": "FAILED (failures=2, errors=1)"
+      "suite_tail": "FAILED (failures=2, errors=1, skipped=1)"
     },
     {
       "file": "slo_evaluator.py",
       "killed": true,
       "mutant": "budget-never-exhausted",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "slo_evaluator.py",
       "killed": true,
       "mutant": "bad-orders-inverted",
-      "suite_tail": "FAILED (failures=5)"
+      "suite_tail": "FAILED (failures=5, skipped=1)"
     },
     {
       "file": "slo_evaluator.py",
       "killed": true,
       "mutant": "target-validation-removed",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "slo_evaluator.py",
       "killed": true,
       "mutant": "v2-ticket-threshold-raised",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "slo_evaluator.py",
       "killed": true,
       "mutant": "v2-page-threshold-raised",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "slo_evaluator.py",
       "killed": true,
       "mutant": "unknown-rule-accepted",
-      "suite_tail": "FAILED (errors=1)"
+      "suite_tail": "FAILED (errors=1, skipped=1)"
     },
     {
       "file": "alert_router.py",
       "killed": true,
       "mutant": "severity-names-swapped",
-      "suite_tail": "FAILED (failures=2)"
+      "suite_tail": "FAILED (failures=2, skipped=1)"
     },
     {
       "file": "alert_router.py",
       "killed": true,
       "mutant": "alert-below-ticket-emitted",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "alert_router.py",
       "killed": true,
       "mutant": "due-boundary-exclusive",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "timeline_revisions.py",
       "killed": true,
       "mutant": "close-boundary-exclusive",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "timeline_revisions.py",
       "killed": true,
       "mutant": "revision-never-advances",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "storage_pg.py",
       "killed": true,
       "mutant": "unvalidated-snapshot-accepted",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "storage_pg.py",
       "killed": true,
       "mutant": "rollback-shares-state",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "pipeline.py",
       "killed": true,
       "mutant": "failed-batch-overwrites",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "supply_models.py",
       "killed": true,
       "mutant": "unknown-kind-accepted",
-      "suite_tail": "FAILED (failures=1, errors=1)"
+      "suite_tail": "FAILED (failures=1, errors=1, skipped=1)"
     },
     {
       "file": "supply_models.py",
       "killed": true,
       "mutant": "negative-qty-accepted",
-      "suite_tail": "FAILED (failures=1)"
+      "suite_tail": "FAILED (failures=1, skipped=1)"
     },
     {
       "file": "pii_redactor.py",
       "killed": true,
       "mutant": "stripped-fields-unreported",
-      "suite_tail": "FAILED (failures=4)"
+      "suite_tail": "FAILED (failures=4, skipped=1)"
     },
     {
       "file": "supply_models.py",
       "killed": true,
       "mutant": "pickup-counted-as-delivered",
-      "suite_tail": "FAILED (failures=5)"
+      "suite_tail": "FAILED (failures=5, skipped=1)"
     },
     {
       "file": "pipeline.py",
       "killed": true,
       "mutant": "process-duplicates-hidden",
-      "suite_tail": "FAILED (failures=2)"
+      "suite_tail": "FAILED (failures=2, skipped=1)"
     }
   ]
 }

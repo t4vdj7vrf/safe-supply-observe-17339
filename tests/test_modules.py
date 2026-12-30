@@ -199,5 +199,86 @@ class StorageAndConfigTests(unittest.TestCase):
             PipelineConfig.from_mapping({"surprise": 1})
 
 
+class LiveWiringOfflineTests(unittest.TestCase):
+    def test_runtime_diagnostics_cover_supporting_modules(self):
+        result = p.process(full_order())
+        diagnostics = result["diagnostics"]
+        for key in ("config", "seed_manifest", "simulator", "label_audit",
+                    "clock_skew", "trace_summary", "metric_reconcile",
+                    "ledger_summary", "routed_alerts",
+                    "incidents_by_signal", "query_summary",
+                    "memory_repository", "cache_round_trip",
+                    "http_routes", "refusal_category"):
+            self.assertIn(key, diagnostics)
+        self.assertEqual(diagnostics["cache_round_trip"],
+                         result["checksum"])
+        self.assertTrue(diagnostics["metric_reconcile"]["reconciled"])
+
+    def test_memory_cache_contract_without_redis_host(self):
+        from supply_observe.cache_redis import RedisCache
+
+        cache = RedisCache.from_env({})
+        self.assertFalse(cache.live)
+        self.assertTrue(cache.ping())
+        cache.store_summary("probe", {"order_ids": ["ord-1"],
+                                      "checksum": "abc"})
+        self.assertEqual(cache.load_summary("probe")["checksum"], "abc")
+        self.assertEqual(
+            cache.smembers("supply-observe:orders:probe"), ["ord-1"]
+        )
+        self.assertGreater(cache.ttl("supply-observe:summary:probe"), 0)
+        cache.invalidate("probe")
+        self.assertIsNone(cache.load_summary("probe"))
+
+    def test_http_service_round_trip_on_a_real_socket(self):
+        import threading
+        import urllib.request
+
+        from supply_observe import http_service
+
+        server = http_service.make_server(
+            "127.0.0.1", 0,
+            process_fn=p.process,
+            health_fn=lambda: {"status": "ok", "checks": {}},
+            persist_fn=p.persist_events,
+            order_fn=lambda order_id: None,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = server.server_address[1]
+            with urllib.request.urlopen(
+                "http://127.0.0.1:%d/health" % port, timeout=5
+            ) as response:
+                health = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(health["status"], "ok")
+            body = json.dumps({"events": full_order()}).encode("utf-8")
+            request = urllib.request.Request(
+                "http://127.0.0.1:%d/process" % port,
+                data=body,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(request, timeout=5) as response:
+                account = json.loads(response.read().decode("utf-8"))
+            self.assertEqual(account["counts"]["accepted"], 6)
+            self.assertTrue(account["traces"]["ord-1"]["complete"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_persist_and_health_without_live_environment(self):
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            outcome = p.persist_events(full_order())
+            health = p.health_status()
+        self.assertFalse(outcome["stored"]["live"])
+        self.assertFalse(outcome["cached"]["live"])
+        self.assertEqual(health["status"], "ok")
+        self.assertEqual(health["checks"]["postgres"], "unconfigured")
+
+
 if __name__ == "__main__":
     unittest.main()

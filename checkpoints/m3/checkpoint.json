@@ -6,7 +6,7 @@
   "checkpoint_note": "Low cardinality buckets, conservation, versioned burn alerts, anomaly correlation, behaviour and module tests, baseline failure, and alternative implementation.",
   "recorded_at": "2026-12-30T05:06:32Z",
   "frozen_hashes": {
-    "task.yaml": "088a1d97722e2e558c273abbd525de244dc46bd2e5091a66f8ba2f201d578923",
-    "requirements.txt": "979ce722361b8537d17af4ff4909fb35a47a0521f0371756544e858759e691f7"
+    "task.yaml": "ca0b982e5ca277c448cbdb3ba9c2045f143b3d91b1f6fd574b405e9f273ecc15",
+    "requirements.lock": "aaf8bdd3b5d85d68ac007a60c14ca5c7662f37ebf0eb7038df4e9ee2037c5d9a"
   }
 }

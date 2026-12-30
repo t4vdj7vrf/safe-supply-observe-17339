@@ -6,7 +6,7 @@
   "checkpoint_note": "Event contract, Postgres schema, idempotency key, causal order, and dirty data inventory frozen; seed manifest reproduces.",
   "recorded_at": "2026-12-30T05:06:31Z",
   "frozen_hashes": {
-    "instruction.md": "87d72f54196dfe56d5495a08cac54c7455fe61a825c704468535c426cce4b6a6",
+    "instruction.md": "20c7facc1276f8eb10b0963b68c69c48905e34cbbef967b010c9384bcf1f5391",
     "data/seed_manifest.json": "cdb190712e7f58c74016e47be9d39927f77630573766ffdf61a707df1db584de",
     "db/init/001_schema.sql": "b17fe1e724d024f337e6e2688734c4ba6498c1f40b7d2da883f19452a5b50495"
   }

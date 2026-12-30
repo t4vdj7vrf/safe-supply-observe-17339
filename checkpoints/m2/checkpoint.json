@@ -7,6 +7,7 @@
   "recorded_at": "2026-12-30T05:06:31Z",
   "frozen_hashes": {
     "workspace/supply_observe/seed.py": "c2d02df84c9283676e7b18bb5e0d17bcd564555f5d74807d4c6aad3f0e1e4d0d",
-    "workspace/supply_observe/schema.sql": "b17fe1e724d024f337e6e2688734c4ba6498c1f40b7d2da883f19452a5b50495"
+    "workspace/supply_observe/storage_pg.py": "fc0071c335a801ebb74aaf0c36eafb9b6709acaaa1d3c98ca3a74e03f535dee4",
+    "workspace/supply_observe/cache_redis.py": "ef0d77cab46e1763f7e0a63a163a0869f78b0dee4b5b9f2bdd36aeb6020650a7"
   }
 }

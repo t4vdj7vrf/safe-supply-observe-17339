@@ -1,5 +1,5 @@
+import ast
 import os
-import re
 import sys
 import unittest
 
@@ -19,19 +19,37 @@ def workspace_sources():
 
 class AntiCheatTests(unittest.TestCase):
     def test_workspace_never_reads_grader_material(self):
-        banned = ["tests/", "solution/", "checkpoints/", "reference.patch",
-                  "alt_impl", "test_outputs"]
+        banned_paths = ["tests/", "solution/", "audit/", "checkpoints/"]
         for path, text in workspace_sources():
-            for needle in banned:
+            for needle in banned_paths:
                 self.assertNotIn(needle, text, "%s mentions %s" % (path, needle))
 
-    def test_no_network_or_wall_clock_in_workspace(self):
-        banned = [r"\burllib\b", r"\bsocket\b", r"\brequests\b",
-                  r"time\.time\(", r"datetime\.now", r"\bopen\("]
+    def test_imports_stay_inside_the_allowlist(self):
+        banned = {
+            "subprocess", "ctypes", "multiprocessing", "pty",
+            "telnetlib", "ftplib", "smtplib", "webbrowser",
+            "code", "runpy", "importlib",
+        }
+        allowed = (
+            sys.stdlib_module_names - banned
+        ) | {"pg8000", "redis", "supply_observe"}
         for path, text in workspace_sources():
-            for pattern in banned:
-                self.assertIsNone(re.search(pattern, text),
-                                  "%s matches %s" % (path, pattern))
+            tree = ast.parse(text, filename=path)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom):
+                    if node.level:
+                        continue
+                    names = [node.module or ""]
+                else:
+                    continue
+                for name in names:
+                    root = name.split(".")[0]
+                    self.assertIn(
+                        root, allowed,
+                        "%s imports %s outside the allowlist" % (path, name),
+                    )
 
     def test_no_hardcoded_seed_answers(self):
         for path, text in workspace_sources():

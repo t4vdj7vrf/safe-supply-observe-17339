@@ -3,10 +3,10 @@
   "name": "Mutation, controls, and audit",
   "planned_hours": 12,
   "status": "passed",
-  "checkpoint_note": "Mutants, negative controls, isolated baseline trial, anti-cheat audit, SPDX inventory, and checksum manifest.",
+  "checkpoint_note": "Mutants, negative controls, live integration suite, anti-cheat audit, SPDX inventory, and checksum manifest.",
   "recorded_at": "2026-12-30T05:06:33Z",
   "frozen_hashes": {
-    "NOTICE_AND_PROVENANCE.md": "a4e139aedad7dcaefa8fd8086bd9ffa7097bb635faf53a7e3c8b35950eed327c",
-    "docs/dependency_graph.md": "87f16819a51d5ba68239781c196bcaa90c5e33cd2af2a33a721438cfc61c1cb9"
+    "LICENSE_AND_PROVENANCE.md": "4737d84a01cb7f0cbca6fa6f2f0d2a5da0333dcb560cc140d001588e3b2cb40b",
+    "docs/dependency_graph.md": "bfdb84da918fc4bf29e211ed04e2dc59013918009629f060360f1536175ceea9"
   }
 }

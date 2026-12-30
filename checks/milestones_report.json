@@ -20,6 +20,5 @@
     "M3",
     "M4"
   ],
-  "trace_fields_ok": true,
-  "trace_lines": 4
+  "verify_scripts_ok": true
 }
