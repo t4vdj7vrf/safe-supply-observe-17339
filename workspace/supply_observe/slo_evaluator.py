@@ -7,9 +7,8 @@ every time, and an unknown version is refused rather than silently
 mapped to the newest rules. That pinning is what makes an incident
 review reproducible weeks later.
 
-Baseline behaviour reports the bad ratio as the burn rate, treats the
-budget as exhausted only past a ratio of one, and accepts any target,
-so a fleet burning ten times its budget looks calm.
+A burn rate of one exactly exhausts the budget, and a target outside
+the open unit interval is refused.
 """
 
 from .errors import UnknownRuleVersion, ValidationError

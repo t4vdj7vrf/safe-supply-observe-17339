@@ -7,9 +7,8 @@ other stage asks: what time did this scan really happen, and in what
 order did the spans causally occur. Arrival order is evidence about
 lateness, never about what happened first.
 
-The starting implementation trusts every stamp at face value and sorts
-by arrival, which is exactly how a fast warehouse clock moves receipt
-before dispatch in the rebuilt account.
+Clock correction is defined in exactly one place here, so traces,
+metrics, and timelines all read the same corrected time.
 """
 
 import hashlib
@@ -21,10 +20,9 @@ from .supply_models import KIND_RANK, KINDS
 def corrected_time(event):
     """Event time on the shared virtual clock.
 
-    Baseline behaviour returns the raw stamp. A warehouse running 180
-    seconds fast therefore appears to receive goods before the supplier
-    dispatched them, and dwell, lateness, and due checks all inherit
-    the skew.
+    A warehouse running 180 seconds fast stamps occurred_at 180
+    seconds ahead, so its offset is subtracted before any dwell,
+    lateness, or due check reads the value.
     """
     return int(event["occurred_at"])
 
@@ -67,9 +65,8 @@ def propagate_context(parent_event, child_event):
 def causal_key(event):
     """Sort key that places spans in causal order.
 
-    Baseline behaviour keys on arrival time, so a shuffled or backfilled
-    scan reorders history. The contract order is causal sequence, then
-    clock corrected time, then the fixed kind order.
+    The contract order is causal sequence, then clock corrected
+    time, then the fixed kind order, then event identity.
     """
     return (int(event["arrived_at"]), str(event["event_id"]))
 

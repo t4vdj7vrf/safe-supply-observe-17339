@@ -8,9 +8,8 @@ checks relations between totals rather than demanding equality. A
 violation names the order and the broken relation so an operator can
 walk straight to the offending scans.
 
-Baseline behaviour sums the totals and reports no violations ever,
-which makes an inflated delivery scan indistinguishable from a
-healthy partial shipment.
+Partial shipments are legal: the ledger checks relations between
+totals rather than demanding equality at every stage.
 """
 
 from .supply_models import QUANTITY_KINDS

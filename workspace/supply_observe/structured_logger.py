@@ -6,9 +6,8 @@ serialise to one JSON object per line so they can be shipped to any
 sink without a parser guessing at free text. Sampling is deterministic
 by record key, so replaying a batch emits the same sampled subset.
 
-Redaction is delegated to the redactor gate. While that gate is open,
-identifiers flow into log payloads unchanged, which is why the logger
-and the redactor have to be fixed as one coupled fault.
+Redaction is delegated to the redactor gate, so log payloads and
+metric labels share one allowlist definition.
 """
 
 import hashlib

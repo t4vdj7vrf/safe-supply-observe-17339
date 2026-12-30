@@ -1,21 +1,20 @@
 diff --git a/supply_observe/pii_redactor.py b/supply_observe/pii_redactor.py
-index 2b3fa89..70d4009 100644
+index a8a6ca8..70d4009 100644
 --- a/supply_observe/pii_redactor.py
 +++ b/supply_observe/pii_redactor.py
-@@ -7,9 +7,9 @@ records leaks operational identifiers into every sink. This module is
+@@ -7,8 +7,9 @@ records leaks operational identifiers into every sink. This module is
  the single gate both paths pass through, so the allowlist lives in
  exactly one place.
  
--The starting gate is open. Labels keep SKU and store, redaction copies
--records verbatim, and the stripped field report claims nothing was
--stripped, so the cardinality fault is invisible to operators.
+-The stripped field report names what was kept out of the stream, so
+-operators can audit the gate from its own output.
 +The gate drops every identifier field by name. Labels are built from
 +the low cardinality allowlist only, and the stripped field report
 +names what was kept out of the stream.
  """
  
  import hashlib
-@@ -24,17 +24,19 @@ _LONG_NUMBER = re.compile(r"\b\d{9,}\b")
+@@ -23,17 +24,19 @@ _LONG_NUMBER = re.compile(r"\b\d{9,}\b")
  
  def metric_labels(event):
      """Labels safe to attach to a metric series for this event."""
@@ -42,7 +41,7 @@ index 2b3fa89..70d4009 100644
  
  
  def hash_identifier(value, length=12):
-@@ -53,7 +55,8 @@ def mask_value(value):
+@@ -52,7 +55,8 @@ def mask_value(value):
  
  def redact_record(record):
      """Return a copy of a record that is safe to log or export."""
@@ -52,7 +51,7 @@ index 2b3fa89..70d4009 100644
  
  
  def redact_text(text):
-@@ -65,11 +68,10 @@ def redact_text(text):
+@@ -64,11 +68,10 @@ def redact_text(text):
  
  def label_cardinality_estimate(events):
      """Distinct label combinations the current gate would emit."""
@@ -69,24 +68,24 @@ index 2b3fa89..70d4009 100644
  
  def audit_labels(events):
 diff --git a/supply_observe/pipeline.py b/supply_observe/pipeline.py
-index d49cf07..e9e8048 100644
+index e7ae762..87bdb1a 100644
 --- a/supply_observe/pipeline.py
 +++ b/supply_observe/pipeline.py
-@@ -1,29 +1,25 @@
--"""Baseline observability pipeline over the expanded module set.
--
+@@ -1,24 +1,23 @@
+-"""Observability pipeline over the full module set.
++"""Alternative observability pipeline: immutable event log rebuild.
+ 
 -The pipeline orchestrates the stages: ingest, trace collection,
 -metrics, conservation, SLO alerts, incident timelines, and snapshot
 -rollback. Each stage lives in its own module with real data flowing
--between them, and the starting faults are coupled across those module
--boundaries. Ingest trusts arrival order and never dedupes, the
--propagator trusts raw stamps, the collector reports zero dwell, the
--redactor gate is open, the ledger never names a violation, burn rate
--is the raw bad ratio, timelines absorb backfills silently, and
--snapshots save without validation. Fixing one stage in isolation
--leaves the rebuilt account wrong, which is the point of the task.
-+"""Alternative observability pipeline: immutable event log rebuild.
-+
+-between them, and the boundary invariants in instruction.md couple
+-the stages together, so the rebuilt account is only right when every
+-stage honours its contract at the same time.
+-
+-The pipeline is also the composition root for the live services. It
+-wires the Postgres repository, the Redis cache, and the HTTP service
+-together through injected callbacks, and its diagnostics pass calls
+-every supporting module so no stage can drift into an unused island.
 +This implementation takes a different engineering strategy from a
 +stage by stage repair. The raw stream is first reduced to an immutable
 +accepted log keyed by (source, event_id), and every view, traces,
@@ -102,11 +101,16 @@ index d49cf07..e9e8048 100644
  import hashlib
 +import heapq
  import json
+ import os
 +from collections import Counter, defaultdict
 +from fractions import Fraction
  
--from . import alert_router, inventory_ledger, metrics_registry
--from . import slo_evaluator, span_collector, timeline_revisions
+ from . import (
+     alert_router,
+@@ -41,10 +40,8 @@ from . import (
+     trace_propagator,
+     warehouse_simulator,
+ )
 -from .pii_redactor import metric_labels as _metric_labels
 -from .storage_pg import SnapshotStore
 -from .supply_models import KINDS
@@ -116,8 +120,21 @@ index d49cf07..e9e8048 100644
  
  __all__ = [
      "KINDS",
-@@ -42,72 +38,277 @@ __all__ = [
+@@ -56,11 +53,11 @@ __all__ = [
+     "corrected_time",
+     "evaluate_alerts",
+     "evaluate_slo",
+-    "health_status",
+     "incident_timeline",
+     "ingest",
+     "metric_labels",
+     "minute_metrics",
++    "health_status",
+     "order_lookup",
+     "persist_events",
      "process",
+@@ -68,60 +65,267 @@ __all__ = [
+     "serve_http",
  ]
  
 +_RULES = {"v1": (Fraction(4), Fraction(2)), "v2": (Fraction(3), Fraction(3, 2))}
@@ -133,10 +150,8 @@ index d49cf07..e9e8048 100644
  def corrected_time(event):
 -    return _corrected_time(event)
 +    return int(event["occurred_at"]) - int(event.get("clock_offset_sec") or 0)
- 
- 
--def ingest(events):
--    """Accept a raw stream from the three feeds.
++
++
 +def _rejection(event):
 +    if not isinstance(event, dict):
 +        return "event is not a mapping"
@@ -155,14 +170,15 @@ index d49cf07..e9e8048 100644
 +        if not ok:
 +            return reason
 +    return None
-+
  
--    Baseline behaviour sorts by arrival and accepts everything,
--    including redeliveries and malformed scans, so every downstream
--    stage inherits duplicates and dirty data.
+ 
+ def ingest(events):
+-    """Accept a raw stream from the three feeds.
+-
+-    The accepted stream, duplicate count, and rejected list with
+-    named reasons are the contract every downstream stage reads.
 -    """
 -    accepted = sorted(events, key=lambda e: e.get("arrived_at", 0))
-+def ingest(events):
 +    """Reduce the raw stream to the immutable accepted log."""
 +    log = {}
 +    rejected = []
@@ -405,42 +421,80 @@ index d49cf07..e9e8048 100644
 +    }
  
  
- def process(events):
+ def runtime_diagnostics(events, result):
+@@ -226,40 +430,6 @@ def runtime_diagnostics(events, result):
+     }
+ 
+ 
+-def process(events):
 -    """Run the whole chain and checksum the rebuilt account."""
-     intake = ingest(events)
-     accepted = intake["events"]
+-    intake = ingest(events)
+-    accepted = intake["events"]
 -    alerts = alert_router.evaluate_alerts(accepted)
-+    alerts = evaluate_alerts(accepted)
-     result = {
+-    result = {
 -        "traces": span_collector.collect_traces(accepted),
 -        "metrics": metrics_registry.minute_metrics(accepted),
 -        "conservation": inventory_ledger.conservation(accepted),
+-        "alerts": alerts,
+-        "slo": alerts["slo"],
+-        "counts": {
+-            "accepted": intake["accepted"],
+-            "duplicates": intake["duplicates"],
+-            "rejected": len(intake["rejected"]),
+-        },
+-    }
+-    canonical = json.dumps(result, sort_keys=True, default=str)
+-    result["checksum"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+-    result["diagnostics"] = runtime_diagnostics(events, result)
+-    return result
+-
+-
+-def apply_batch(store, name, events):
+-    """Process a batch and store it as a named snapshot.
+-
+-    A stored snapshot is the rollback target for the next batch, so
+-    only a validated account may replace the previous one.
+-    """
+-    result = process(events)
+-    store.save(name, result, validated=True)
+-    return result
+-
+-
+ def persist_events(events):
+     """Persist the accepted stream to Postgres and cache the summary.
+ 
+@@ -365,3 +535,56 @@ def serve_http(host="0.0.0.0", port=8080):
+         persist_fn=persist_events,
+         order_fn=order_lookup,
+     )
++
++def process(events):
++    intake = ingest(events)
++    accepted = intake["events"]
++    alerts = evaluate_alerts(accepted)
++    result = {
 +        "traces": build_traces(accepted),
 +        "metrics": minute_metrics(accepted),
 +        "conservation": conservation(accepted),
-         "alerts": alerts,
-         "slo": alerts["slo"],
-         "counts": {
-@@ -116,17 +317,38 @@ def process(events):
-             "rejected": len(intake["rejected"]),
-         },
-     }
--    canonical = json.dumps(result, sort_keys=True, default=str)
++        "alerts": alerts,
++        "slo": alerts["slo"],
++        "counts": {
++            "accepted": intake["accepted"],
++            "duplicates": intake["duplicates"],
++            "rejected": len(intake["rejected"]),
++        },
++    }
 +    account = {name: result[name] for name in
 +               ("traces", "metrics", "conservation", "alerts", "slo")}
 +    canonical = json.dumps(account, sort_keys=True, default=str)
-     result["checksum"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-     return result
- 
- 
--def apply_batch(store, name, events):
--    """Process a batch and store it as a named snapshot.
++    result["checksum"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
++    result["diagnostics"] = runtime_diagnostics(events, result)
++    return result
++
++
 +class SnapshotStore:
 +    """Snapshots stored as canonical JSON, so copies never alias."""
- 
--    Baseline behaviour stores whatever came out, so a malformed batch
--    overwrites the last good snapshot instead of being isolated.
--    """
++
 +    def __init__(self):
 +        self._snapshots = {}
 +
@@ -463,6 +517,6 @@ index d49cf07..e9e8048 100644
 +    intake = ingest(events)
 +    if intake["rejected"]:
 +        raise BatchRejected(len(intake["rejected"]))
-     result = process(events)
-     store.save(name, result, validated=True)
-     return result
++    result = process(events)
++    store.save(name, result, validated=True)
++    return result

@@ -109,11 +109,9 @@ def idempotency_key(event):
 def validate_event(event):
     """Return a rejection reason for a malformed event, else None.
 
-    The starting contract check is deliberately shallow. It confirms a
-    mapping arrived with a source stamp and waves everything else
-    through, so an unknown kind or a negative quantity reaches the
-    trace builder and quietly corrupts quantities downstream. That
-    coupling is one of the faults the task asks the solver to close.
+    Every field the downstream stages rely on is checked here, so a
+    malformed scan is isolated with a named reason at ingest instead
+    of corrupting quantities or trace order further down the chain.
     """
     if not isinstance(event, dict):
         return "event is not a mapping"

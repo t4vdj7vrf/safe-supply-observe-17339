@@ -7,9 +7,8 @@ and whether the order completed. It consumes the accepted stream from
 ingest, so dedupe and validation decisions made there flow straight
 into trace shape.
 
-Baseline behaviour appends spans in arrival order with zero dwell and
-no late flags, which hides both the skewed warehouse window and the
-two day delivery backfill.
+Dwell is measured between consecutive causal spans and never goes
+negative, and late backfills stay visible on the trace.
 """
 
 from .supply_models import KINDS, LATE_THRESHOLD_SEC

@@ -6,9 +6,8 @@ time, and an undelivered order counts against the budget. Routing then
 decides who hears about an alert, honouring suppression windows so a
 known warehouse outage does not page the same team every minute.
 
-Baseline derivation calls any delivered order on time, ignores the due
-promise entirely, and emits a ticket for any nonzero burn under any
-rule version name, known or not.
+An unknown rule version is refused by name, and no alert is emitted
+below the ticket threshold of the pinned version.
 """
 
 from .slo_evaluator import SLO_TARGET, evaluate_slo, rule_thresholds

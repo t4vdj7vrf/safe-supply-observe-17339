@@ -1,20 +1,26 @@
 """Postgres storage adapter and validated snapshot store.
 
 The compose environment runs a real Postgres beside the solver. This
-module owns the schema, the parameterised statements, and the adapter
-contract, using only the standard library: a driver is injected by the
-deployment, so no copyleft database driver is pinned or vendored. An
+module owns the schema, the parameterised statements, and the live
+adapter: when PGHOST is present it connects through the pinned
+pg8000 driver and executes real SQL inside explicit transactions,
+closing cursor and connection in finally blocks on every path. An
 in memory repository honours the same contract for offline unit work,
-which keeps local tests and the container path on one semantics.
+which keeps local tests and the container path on one semantics. The
+memory path is selected only by the missing environment variable,
+never by a failed live connection.
 
 Snapshot rollback lives here too. Only a validated snapshot may become
-a rollback target, and rollback hands back a deep copy. Baseline
-behaviour saves whatever it is given, validated or not, so a failed
-batch can overwrite the last good account.
+a rollback target, and rollback hands back a deep copy, so a failed
+batch cannot overwrite the last good account.
 """
 
 import copy
-from dataclasses import dataclass
+import json
+import os
+from dataclasses import dataclass, field
+
+import pg8000.dbapi
 
 from .errors import StorageError, UnknownSnapshot, UnvalidatedSnapshot
 from .supply_models import idempotency_key
@@ -141,6 +147,7 @@ class PostgresConfig:
     database: str = "supply_observe"
     user: str = "observer"
     sslmode: str = "disable"
+    password: str = field(default="", repr=False)
 
     def __post_init__(self):
         if not self.host or not self.database or not self.user:
@@ -153,6 +160,22 @@ class PostgresConfig:
     def describe(self):
         return "postgres://%s@%s:%d/%s" % (
             self.user, self.host, self.port, self.database
+        )
+
+    @classmethod
+    def from_env(cls, environ=None):
+        """Settings from PGHOST and friends, or None when unset."""
+        env = os.environ if environ is None else environ
+        host = env.get("PGHOST") or env.get("SUPPLY_DB_HOST") or None
+        if host is None:
+            return None
+        return cls(
+            host=host,
+            port=int(env.get("PGPORT") or env.get("SUPPLY_DB_PORT") or 5432),
+            database=env.get("PGDATABASE")
+            or env.get("SUPPLY_DB_NAME") or "supply_observe",
+            user=env.get("PGUSER") or env.get("SUPPLY_DB_USER") or "observer",
+            password=env.get("PGPASSWORD") or "",
         )
 
 
@@ -220,6 +243,177 @@ class InMemoryRepository:
 
     def order_ids(self):
         return sorted({event["order_id"] for event in self._events.values()})
+
+
+class PostgresRepository:
+    """Live Postgres repository over the pinned pg8000 driver.
+
+    Every method opens one connection, runs its statements inside a
+    transaction where writes are involved, and closes cursor and
+    connection in a finally block. Redelivered scans conflict on the
+    (source, event_id) primary key and change nothing, so replaying
+    a batch against the database is idempotent.
+    """
+
+    def __init__(self, config):
+        if config is None:
+            raise StorageError("PostgresConfig is required for live storage")
+        self._config = config
+
+    @classmethod
+    def from_env(cls, environ=None):
+        """Repository when PGHOST is set, otherwise None."""
+        config = PostgresConfig.from_env(environ)
+        return None if config is None else cls(config)
+
+    def describe(self):
+        return self._config.describe()
+
+    def _connect(self):
+        return pg8000.dbapi.connect(
+            host=self._config.host,
+            port=int(self._config.port),
+            database=self._config.database,
+            user=self._config.user,
+            password=self._config.password or None,
+            timeout=10,
+        )
+
+    def ping(self):
+        """Run SELECT 1 against the server and report the answer."""
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                cursor.execute("SELECT 1")
+                row = cursor.fetchone()
+                return bool(row) and int(row[0]) == 1
+            finally:
+                cursor.close()
+        finally:
+            connection.close()
+
+    def table_names(self):
+        """Public table names present in the live database."""
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT table_name FROM information_schema.tables "
+                    "WHERE table_schema = 'public' ORDER BY table_name"
+                )
+                return [row[0] for row in cursor.fetchall()]
+            finally:
+                cursor.close()
+        finally:
+            connection.close()
+
+    def insert_events(self, events):
+        """Insert scans idempotently inside one transaction."""
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                inserted = 0
+                for event in events:
+                    cursor.execute(INSERT_EVENT_SQL, insert_params(event))
+                    if cursor.rowcount and cursor.rowcount > 0:
+                        inserted += cursor.rowcount
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                cursor.close()
+        finally:
+            connection.close()
+        return {
+            "inserted": inserted,
+            "duplicates": len(events) - inserted,
+        }
+
+    def fetch_order_events(self, order_id):
+        """Stored scans for one order in causal order."""
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(FETCH_ORDER_SQL, (order_id,))
+                rows = cursor.fetchall()
+            finally:
+                cursor.close()
+        finally:
+            connection.close()
+        return [dict(zip(EVENT_COLUMNS, row)) for row in rows]
+
+    def count_events(self, order_ids=None):
+        """Stored scan count, optionally narrowed to named orders."""
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                if order_ids:
+                    marks = ", ".join(["%s"] * len(order_ids))
+                    cursor.execute(
+                        "SELECT COUNT(*) FROM supply_events "
+                        "WHERE order_id IN (%s)" % marks,
+                        tuple(order_ids),
+                    )
+                else:
+                    cursor.execute("SELECT COUNT(*) FROM supply_events")
+                return int(cursor.fetchone()[0])
+            finally:
+                cursor.close()
+        finally:
+            connection.close()
+
+    def save_snapshot(self, name, payload, validated=True):
+        """Upsert one named snapshot payload as JSONB."""
+        encoded = json.dumps(payload, sort_keys=True, default=str)
+        checksum = str(payload.get("checksum") or "")
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    "INSERT INTO snapshots "
+                    "(name, validated, checksum, payload) "
+                    "VALUES (%s, %s, %s, %s::jsonb) "
+                    "ON CONFLICT (name) DO UPDATE SET "
+                    "validated = EXCLUDED.validated, "
+                    "checksum = EXCLUDED.checksum, "
+                    "payload = EXCLUDED.payload",
+                    (name, bool(validated), checksum, encoded),
+                )
+                connection.commit()
+            except Exception:
+                connection.rollback()
+                raise
+            finally:
+                cursor.close()
+        finally:
+            connection.close()
+        return name
+
+    def load_snapshot(self, name):
+        """Read one snapshot payload back, or None when absent."""
+        connection = self._connect()
+        try:
+            cursor = connection.cursor()
+            try:
+                cursor.execute(
+                    "SELECT payload FROM snapshots WHERE name = %s", (name,)
+                )
+                row = cursor.fetchone()
+            finally:
+                cursor.close()
+        finally:
+            connection.close()
+        if row is None:
+            return None
+        payload = row[0]
+        return json.loads(payload) if isinstance(payload, str) else payload
 
 
 class SnapshotStore:

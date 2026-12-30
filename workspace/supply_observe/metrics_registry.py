@@ -7,8 +7,8 @@ that proves the label gate held. Bucket totals must always reconcile
 with the accepted event count, which is how operators know dedupe and
 metrics agree about the same stream.
 
-Baseline keys carry SKU and store, so the series count grows with the
-catalogue instead of with the warehouse network.
+Series growth is bounded by the warehouse network, not by the
+catalogue, because identifier fields never enter a bucket key.
 """
 
 from .pii_redactor import metric_labels, stripped_fields

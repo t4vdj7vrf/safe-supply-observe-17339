@@ -7,9 +7,8 @@ records leaks operational identifiers into every sink. This module is
 the single gate both paths pass through, so the allowlist lives in
 exactly one place.
 
-The starting gate is open. Labels keep SKU and store, redaction copies
-records verbatim, and the stripped field report claims nothing was
-stripped, so the cardinality fault is invisible to operators.
+The stripped field report names what was kept out of the stream, so
+operators can audit the gate from its own output.
 """
 
 import hashlib

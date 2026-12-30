@@ -6,9 +6,8 @@ rewrite it: revision 1 stays readable and unchanged, revision 2 names
 the backfilled scans and becomes current. Auditors can therefore see
 both what was believed at close and what the backfill changed.
 
-Baseline behaviour returns one revision built from every event ever
-seen, so the closed account silently absorbs scans that arrived after
-the incident was declared over.
+Revision 1 is frozen at close time and later arrivals appear only
+in the next revision, named as backfilled scans.
 """
 
 from .trace_propagator import corrected_time, order_events

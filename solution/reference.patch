@@ -1,21 +1,20 @@
 diff --git a/supply_observe/alert_router.py b/supply_observe/alert_router.py
-index d11083f..c3a672d 100644
+index bd78198..c3a672d 100644
 --- a/supply_observe/alert_router.py
 +++ b/supply_observe/alert_router.py
-@@ -6,9 +6,9 @@ time, and an undelivered order counts against the budget. Routing then
+@@ -6,8 +6,9 @@ time, and an undelivered order counts against the budget. Routing then
  decides who hears about an alert, honouring suppression windows so a
  known warehouse outage does not page the same team every minute.
  
--Baseline derivation calls any delivered order on time, ignores the due
--promise entirely, and emits a ticket for any nonzero burn under any
--rule version name, known or not.
+-An unknown rule version is refused by name, and no alert is emitted
+-below the ticket threshold of the pinned version.
 +Derivation compares the delivered span against the due promise,
 +undelivered orders count late, unknown rule versions are refused, and
 +severity follows the pinned thresholds with silence below ticket.
  """
  
  from .slo_evaluator import SLO_TARGET, evaluate_slo, rule_thresholds
-@@ -34,7 +34,8 @@ def order_outcomes(accepted_events, traces):
+@@ -33,7 +34,8 @@ def order_outcomes(accepted_events, traces):
          delivered = [
              node for node in trace["nodes"] if node["kind"] == "delivered"
          ]
@@ -25,7 +24,7 @@ index d11083f..c3a672d 100644
          outcomes.append({"order_id": order_id, "on_time": on_time})
          if not on_time:
              late.append(order_id)
-@@ -43,16 +44,18 @@ def order_outcomes(accepted_events, traces):
+@@ -42,16 +44,18 @@ def order_outcomes(accepted_events, traces):
  
  def evaluate_alerts(accepted_events, rule_version="v2", target=SLO_TARGET):
      """Versioned burn alerts derived from the accepted stream."""
@@ -47,22 +46,21 @@ index d11083f..c3a672d 100644
              }
          )
 diff --git a/supply_observe/inventory_ledger.py b/supply_observe/inventory_ledger.py
-index f578c41..954ba2a 100644
+index ea4cb3e..954ba2a 100644
 --- a/supply_observe/inventory_ledger.py
 +++ b/supply_observe/inventory_ledger.py
-@@ -8,9 +8,8 @@ checks relations between totals rather than demanding equality. A
+@@ -8,8 +8,8 @@ checks relations between totals rather than demanding equality. A
  violation names the order and the broken relation so an operator can
  walk straight to the offending scans.
  
--Baseline behaviour sums the totals and reports no violations ever,
--which makes an inflated delivery scan indistinguishable from a
--healthy partial shipment.
+-Partial shipments are legal: the ledger checks relations between
+-totals rather than demanding equality at every stage.
 +Every broken relation is named per order, which makes an inflated
 +delivery scan distinguishable from a healthy partial shipment.
  """
  
  from .supply_models import QUANTITY_KINDS
-@@ -38,7 +37,28 @@ def ledger_rows(accepted_events):
+@@ -37,7 +37,28 @@ def ledger_rows(accepted_events):
  
  def find_violations(totals):
      """Broken conservation relations, named per order."""
@@ -93,15 +91,15 @@ index f578c41..954ba2a 100644
  
  def conservation(accepted_events):
 diff --git a/supply_observe/metrics_registry.py b/supply_observe/metrics_registry.py
-index f0afee2..7a90001 100644
+index c4756f5..7a90001 100644
 --- a/supply_observe/metrics_registry.py
 +++ b/supply_observe/metrics_registry.py
 @@ -7,8 +7,8 @@ that proves the label gate held. Bucket totals must always reconcile
  with the accepted event count, which is how operators know dedupe and
  metrics agree about the same stream.
  
--Baseline keys carry SKU and store, so the series count grows with the
--catalogue instead of with the warehouse network.
+-Series growth is bounded by the warehouse network, not by the
+-catalogue, because identifier fields never enter a bucket key.
 +Keys carry minute, kind, warehouse, and carrier only, so the series
 +count grows with the warehouse network, never with the catalogue.
  """
@@ -117,16 +115,15 @@ index f0afee2..7a90001 100644
      return "|".join(parts)
  
 diff --git a/supply_observe/pii_redactor.py b/supply_observe/pii_redactor.py
-index 2b3fa89..b1590d7 100644
+index a8a6ca8..b1590d7 100644
 --- a/supply_observe/pii_redactor.py
 +++ b/supply_observe/pii_redactor.py
-@@ -7,9 +7,10 @@ records leaks operational identifiers into every sink. This module is
+@@ -7,8 +7,10 @@ records leaks operational identifiers into every sink. This module is
  the single gate both paths pass through, so the allowlist lives in
  exactly one place.
  
--The starting gate is open. Labels keep SKU and store, redaction copies
--records verbatim, and the stripped field report claims nothing was
--stripped, so the cardinality fault is invisible to operators.
+-The stripped field report names what was kept out of the stream, so
+-operators can audit the gate from its own output.
 +The gate is an allowlist. Labels keep only low cardinality fields,
 +redaction drops identifiers from records, and the stripped field
 +report names what was kept out, so cardinality stays bounded and
@@ -134,7 +131,7 @@ index 2b3fa89..b1590d7 100644
  """
  
  import hashlib
-@@ -25,7 +26,7 @@ _LONG_NUMBER = re.compile(r"\b\d{9,}\b")
+@@ -24,7 +26,7 @@ _LONG_NUMBER = re.compile(r"\b\d{9,}\b")
  def metric_labels(event):
      """Labels safe to attach to a metric series for this event."""
      labels = {}
@@ -143,7 +140,7 @@ index 2b3fa89..b1590d7 100644
          value = event.get(name)
          if value is not None:
              labels[name] = value
-@@ -34,7 +35,12 @@ def metric_labels(event):
+@@ -33,7 +35,12 @@ def metric_labels(event):
  
  def stripped_fields(events):
      """High cardinality fields present in the stream but kept out."""
@@ -157,7 +154,7 @@ index 2b3fa89..b1590d7 100644
  
  
  def hash_identifier(value, length=12):
-@@ -52,8 +58,16 @@ def mask_value(value):
+@@ -51,8 +58,16 @@ def mask_value(value):
  
  
  def redact_record(record):
@@ -176,7 +173,7 @@ index 2b3fa89..b1590d7 100644
  
  
  def redact_text(text):
-@@ -68,7 +82,9 @@ def label_cardinality_estimate(events):
+@@ -67,7 +82,9 @@ def label_cardinality_estimate(events):
      combos = set()
      for event in events:
          labels = metric_labels(event)
@@ -188,42 +185,11 @@ index 2b3fa89..b1590d7 100644
  
  
 diff --git a/supply_observe/pipeline.py b/supply_observe/pipeline.py
-index d49cf07..184df53 100644
+index e7ae762..db0adce 100644
 --- a/supply_observe/pipeline.py
 +++ b/supply_observe/pipeline.py
-@@ -1,15 +1,15 @@
--"""Baseline observability pipeline over the expanded module set.
--
--The pipeline orchestrates the stages: ingest, trace collection,
--metrics, conservation, SLO alerts, incident timelines, and snapshot
--rollback. Each stage lives in its own module with real data flowing
--between them, and the starting faults are coupled across those module
--boundaries. Ingest trusts arrival order and never dedupes, the
--propagator trusts raw stamps, the collector reports zero dwell, the
--redactor gate is open, the ledger never names a violation, burn rate
--is the raw bad ratio, timelines absorb backfills silently, and
--snapshots save without validation. Fixing one stage in isolation
--leaves the rebuilt account wrong, which is the point of the task.
-+"""Reference observability pipeline over the expanded module set.
-+
-+Fault modes drive the design. Duplicate deliveries are absorbed by the
-+(source, event_id) idempotency key at ingest, malformed scans are
-+isolated with named reasons, and the accepted stream leaves in
-+corrected time order. Trace order follows causality, not arrival, so a
-+fast warehouse clock cannot move receipt before dispatch. Metric
-+labels and log payloads pass one low cardinality redaction gate.
-+Quantities are conserved per order after dedupe. Alerts recompute
-+under a named rule version instead of flipping in place, late
-+backfills revise a timeline without rewriting its closed revision,
-+and only validated snapshots can be rolled back to.
- 
- Public function names and shapes are the contract in instruction.md
- and must not change.
-@@ -20,10 +20,12 @@ import json
- 
- from . import alert_router, inventory_ledger, metrics_registry
- from . import slo_evaluator, span_collector, timeline_revisions
-+from .errors import BatchRejected
+@@ -43,8 +43,9 @@ from . import (
+ )
  from .pii_redactor import metric_labels as _metric_labels
  from .storage_pg import SnapshotStore
 -from .supply_models import KINDS
@@ -233,17 +199,9 @@ index d49cf07..184df53 100644
  
  __all__ = [
      "KINDS",
-@@ -50,16 +52,39 @@ def corrected_time(event):
- def ingest(events):
-     """Accept a raw stream from the three feeds.
- 
--    Baseline behaviour sorts by arrival and accepts everything,
--    including redeliveries and malformed scans, so every downstream
--    stage inherits duplicates and dirty data.
-+    Malformed scans are isolated into the rejected list with a reason,
-+    repeat deliveries of the same (source, event_id) are dropped with
-+    the first copy winning, and accepted events leave sorted by
-+    corrected time, causal sequence, source, and event identity.
+@@ -79,12 +80,34 @@ def ingest(events):
+     The accepted stream, duplicate count, and rejected list with
+     named reasons are the contract every downstream stage reads.
      """
 -    accepted = sorted(events, key=lambda e: e.get("arrived_at", 0))
 +    accepted = []
@@ -279,7 +237,7 @@ index d49cf07..184df53 100644
      }
  
  
-@@ -116,7 +141,11 @@ def process(events):
+@@ -243,7 +266,11 @@ def process(events):
              "rejected": len(intake["rejected"]),
          },
      }
@@ -290,41 +248,35 @@ index d49cf07..184df53 100644
 +    }
 +    canonical = json.dumps(account, sort_keys=True, default=str)
      result["checksum"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+     result["diagnostics"] = runtime_diagnostics(events, result)
      return result
- 
-@@ -124,9 +153,12 @@ def process(events):
- def apply_batch(store, name, events):
-     """Process a batch and store it as a named snapshot.
- 
--    Baseline behaviour stores whatever came out, so a malformed batch
--    overwrites the last good snapshot instead of being isolated.
-+    A batch carrying malformed scans is isolated as a whole and never
-+    overwrites the last good snapshot.
+@@ -255,6 +282,9 @@ def apply_batch(store, name, events):
+     A stored snapshot is the rollback target for the next batch, so
+     only a validated account may replace the previous one.
      """
 +    intake = ingest(events)
 +    if intake["rejected"]:
-+        raise BatchRejected(len(intake["rejected"]))
++        raise errors.BatchRejected(len(intake["rejected"]))
      result = process(events)
      store.save(name, result, validated=True)
      return result
 diff --git a/supply_observe/slo_evaluator.py b/supply_observe/slo_evaluator.py
-index 28dfa60..2d33a1a 100644
+index 14b5836..2d33a1a 100644
 --- a/supply_observe/slo_evaluator.py
 +++ b/supply_observe/slo_evaluator.py
-@@ -7,9 +7,9 @@ every time, and an unknown version is refused rather than silently
+@@ -7,8 +7,9 @@ every time, and an unknown version is refused rather than silently
  mapped to the newest rules. That pinning is what makes an incident
  review reproducible weeks later.
  
--Baseline behaviour reports the bad ratio as the burn rate, treats the
--budget as exhausted only past a ratio of one, and accepts any target,
--so a fleet burning ten times its budget looks calm.
+-A burn rate of one exactly exhausts the budget, and a target outside
+-the open unit interval is refused.
 +Burn rate divides the bad ratio by the error budget implied by the
 +target, the budget is exhausted at a burn rate of one, and targets
 +outside the open unit interval are refused.
  """
  
  from .errors import UnknownRuleVersion, ValidationError
-@@ -23,20 +23,25 @@ RULE_VERSIONS = {
+@@ -22,20 +23,25 @@ RULE_VERSIONS = {
  
  def rule_thresholds(rule_version):
      """Pinned thresholds for a named rule version."""
@@ -353,7 +305,7 @@ index 28dfa60..2d33a1a 100644
          "target": target,
      }
  
-@@ -73,4 +78,6 @@ def validate_target(target):
+@@ -72,4 +78,6 @@ def validate_target(target):
      """Refuse targets that make the error budget meaningless."""
      if not isinstance(target, (int, float)) or isinstance(target, bool):
          raise ValidationError("SLO target must be a number in (0, 1)")
@@ -361,23 +313,22 @@ index 28dfa60..2d33a1a 100644
 +        raise ValidationError("SLO target must lie in (0, 1)")
      return float(target)
 diff --git a/supply_observe/span_collector.py b/supply_observe/span_collector.py
-index de9849b..4aba98c 100644
+index 17875f6..4aba98c 100644
 --- a/supply_observe/span_collector.py
 +++ b/supply_observe/span_collector.py
-@@ -7,9 +7,9 @@ and whether the order completed. It consumes the accepted stream from
+@@ -7,8 +7,9 @@ and whether the order completed. It consumes the accepted stream from
  ingest, so dedupe and validation decisions made there flow straight
  into trace shape.
  
--Baseline behaviour appends spans in arrival order with zero dwell and
--no late flags, which hides both the skewed warehouse window and the
--two day delivery backfill.
+-Dwell is measured between consecutive causal spans and never goes
+-negative, and late backfills stay visible on the trace.
 +Spans land in causal order with dwell to the next span and late
 +flags past the one day threshold, which exposes both the skewed
 +warehouse window and the two day delivery backfill.
  """
  
  from .supply_models import KINDS, LATE_THRESHOLD_SEC
-@@ -42,6 +42,15 @@ def collect_traces(accepted_events):
+@@ -41,6 +42,15 @@ def collect_traces(accepted_events):
      for order_id in sorted(grouped):
          ordered = order_events(grouped[order_id])
          nodes = [_node(event) for event in ordered]
@@ -394,23 +345,10 @@ index de9849b..4aba98c 100644
          traces[order_id] = {
              "order_id": order_id,
 diff --git a/supply_observe/storage_pg.py b/supply_observe/storage_pg.py
-index 660ad1f..2c9cc79 100644
+index 79c28d2..613bdd2 100644
 --- a/supply_observe/storage_pg.py
 +++ b/supply_observe/storage_pg.py
-@@ -8,9 +8,9 @@ in memory repository honours the same contract for offline unit work,
- which keeps local tests and the container path on one semantics.
- 
- Snapshot rollback lives here too. Only a validated snapshot may become
--a rollback target, and rollback hands back a deep copy. Baseline
--behaviour saves whatever it is given, validated or not, so a failed
--batch can overwrite the last good account.
-+a rollback target, rollback hands back a deep copy, and an unvalidated
-+save is refused so a failed batch cannot overwrite the last good
-+account.
- """
- 
- import copy
-@@ -229,6 +229,8 @@ class SnapshotStore:
+@@ -423,6 +423,8 @@ class SnapshotStore:
          self._snapshots = {}
  
      def save(self, name, payload, validated=True):
@@ -420,34 +358,31 @@ index 660ad1f..2c9cc79 100644
          return name
  
 diff --git a/supply_observe/structured_logger.py b/supply_observe/structured_logger.py
-index fd22df7..fa1cb0a 100644
+index 9908f11..fa1cb0a 100644
 --- a/supply_observe/structured_logger.py
 +++ b/supply_observe/structured_logger.py
-@@ -6,9 +6,8 @@ serialise to one JSON object per line so they can be shipped to any
+@@ -6,8 +6,8 @@ serialise to one JSON object per line so they can be shipped to any
  sink without a parser guessing at free text. Sampling is deterministic
  by record key, so replaying a batch emits the same sampled subset.
  
--Redaction is delegated to the redactor gate. While that gate is open,
--identifiers flow into log payloads unchanged, which is why the logger
--and the redactor have to be fixed as one coupled fault.
+-Redaction is delegated to the redactor gate, so log payloads and
+-metric labels share one allowlist definition.
 +Redaction is delegated to the redactor gate, so identifiers never
 +reach a log payload raw while low cardinality fields stay readable.
  """
  
  import hashlib
 diff --git a/supply_observe/supply_models.py b/supply_observe/supply_models.py
-index c6d0281..e7d6434 100644
+index e70a804..e7d6434 100644
 --- a/supply_observe/supply_models.py
 +++ b/supply_observe/supply_models.py
-@@ -109,16 +109,33 @@ def idempotency_key(event):
+@@ -109,14 +109,33 @@ def idempotency_key(event):
  def validate_event(event):
      """Return a rejection reason for a malformed event, else None.
  
--    The starting contract check is deliberately shallow. It confirms a
--    mapping arrived with a source stamp and waves everything else
--    through, so an unknown kind or a negative quantity reaches the
--    trace builder and quietly corrupts quantities downstream. That
--    coupling is one of the faults the task asks the solver to close.
+-    Every field the downstream stages rely on is checked here, so a
+-    malformed scan is isolated with a named reason at ingest instead
+-    of corrupting quantities or trace order further down the chain.
 +    Every required field must be present, identity fields must be
 +    non empty strings, the kind must belong to the fixed vocabulary,
 +    time and sequence fields must be integers, and quantity must not
@@ -481,23 +416,22 @@ index c6d0281..e7d6434 100644
  
  
 diff --git a/supply_observe/timeline_revisions.py b/supply_observe/timeline_revisions.py
-index 20fa65e..f320a20 100644
+index ad534c2..f320a20 100644
 --- a/supply_observe/timeline_revisions.py
 +++ b/supply_observe/timeline_revisions.py
-@@ -6,9 +6,9 @@ rewrite it: revision 1 stays readable and unchanged, revision 2 names
+@@ -6,8 +6,9 @@ rewrite it: revision 1 stays readable and unchanged, revision 2 names
  the backfilled scans and becomes current. Auditors can therefore see
  both what was believed at close and what the backfill changed.
  
--Baseline behaviour returns one revision built from every event ever
--seen, so the closed account silently absorbs scans that arrived after
--the incident was declared over.
+-Revision 1 is frozen at close time and later arrivals appear only
+-in the next revision, named as backfilled scans.
 +Revision 1 is built only from scans that arrived by close time. A
 +later arrival creates revision 2 naming the backfilled scans, while
 +revision 1 stays readable and unchanged.
  """
  
  from .trace_propagator import corrected_time, order_events
-@@ -27,14 +27,32 @@ def _timeline_node(event):
+@@ -26,14 +27,32 @@ def _timeline_node(event):
  def incident_timeline(accepted_events, order_id, closed_at):
      """Revisioned timeline for one order around an incident close."""
      mine = [event for event in accepted_events if event["order_id"] == order_id]
@@ -536,30 +470,26 @@ index 20fa65e..f320a20 100644
  
  
 diff --git a/supply_observe/trace_propagator.py b/supply_observe/trace_propagator.py
-index a5baecf..a25f2c5 100644
+index 1617c72..a25f2c5 100644
 --- a/supply_observe/trace_propagator.py
 +++ b/supply_observe/trace_propagator.py
-@@ -7,9 +7,8 @@ other stage asks: what time did this scan really happen, and in what
+@@ -7,8 +7,8 @@ other stage asks: what time did this scan really happen, and in what
  order did the spans causally occur. Arrival order is evidence about
  lateness, never about what happened first.
  
--The starting implementation trusts every stamp at face value and sorts
--by arrival, which is exactly how a fast warehouse clock moves receipt
--before dispatch in the rebuilt account.
+-Clock correction is defined in exactly one place here, so traces,
+-metrics, and timelines all read the same corrected time.
 +Clock correction and causal ordering live here so a fast warehouse
 +clock cannot move receipt before dispatch in the rebuilt account.
  """
  
  import hashlib
-@@ -21,12 +20,11 @@ from .supply_models import KIND_RANK, KINDS
- def corrected_time(event):
+@@ -21,10 +21,10 @@ def corrected_time(event):
      """Event time on the shared virtual clock.
  
--    Baseline behaviour returns the raw stamp. A warehouse running 180
--    seconds fast therefore appears to receive goods before the supplier
--    dispatched them, and dwell, lateness, and due checks all inherit
--    the skew.
-+    A warehouse running 180 seconds fast stamps occurred_at 180
+     A warehouse running 180 seconds fast stamps occurred_at 180
+-    seconds ahead, so its offset is subtracted before any dwell,
+-    lateness, or due check reads the value.
 +    seconds ahead, so the offset is subtracted to place every feed on
 +    the shared virtual clock before dwell, lateness, or due checks.
      """
@@ -568,13 +498,12 @@ index a5baecf..a25f2c5 100644
  
  
  def arrival_lag_sec(event):
-@@ -67,16 +65,30 @@ def propagate_context(parent_event, child_event):
+@@ -65,15 +65,30 @@ def propagate_context(parent_event, child_event):
  def causal_key(event):
      """Sort key that places spans in causal order.
  
--    Baseline behaviour keys on arrival time, so a shuffled or backfilled
--    scan reorders history. The contract order is causal sequence, then
--    clock corrected time, then the fixed kind order.
+-    The contract order is causal sequence, then clock corrected
+-    time, then the fixed kind order, then event identity.
 +    The contract order is causal sequence, then clock corrected time,
 +    then the fixed kind order, then event identity for stability.
 +    Arrival order never reorders history.

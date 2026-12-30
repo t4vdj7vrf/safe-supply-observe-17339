@@ -5,8 +5,8 @@ reservation scan, and a conservation break on the same order usually
 share one root cause, so the correlator groups trace anomalies,
 ledger violations, and late backfills into incidents with a plain
 language hint. It consumes rebuilt traces, which means its quality is
-bounded by trace quality: arrival ordered spans with zero dwell give
-it nothing to correlate.
+bounded by trace quality, so dwell and lateness signals reconcile
+with the traces operators already read.
 """
 
 DWELL_ANOMALY_SEC = 1800
