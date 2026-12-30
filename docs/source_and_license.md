@@ -1,11 +1,15 @@
 # Source and licence summary
 
-All code, prose, and event data are original to this package and are
-delivered under MIT, with AI training, evaluation, and rewriting
+All code, prose, SQL, and event data are original to this package and
+are delivered under MIT, with AI training, evaluation, and rewriting
 explicitly permitted. Data is synthetic, generated from a fixed seed
 and a virtual clock, and represents no real company or shipment.
 
-The only pinned third party component is pytest 8.3.4 under MIT, with
-permissive transitive dependencies. No GPL, AGPL, LGPL, or MPL
+Runtime code uses the Python standard library only. The only pinned
+third party Python component is pytest 8.3.4 under MIT, with permissive
+transitive dependencies, and it is not installed into the solve image.
+The database service is Postgres 16 Alpine under the PostgreSQL
+licence. No database driver is pinned. No GPL, AGPL, LGPL, MPL, or SSPL
 component is present. The full SPDX table lives in
-NOTICE_AND_PROVENANCE.md and checks/spdx_inventory.json.
+NOTICE_AND_PROVENANCE.md and checks/spdx_inventory.json, and
+checks/verify.sh rescans both on every run.

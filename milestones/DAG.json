@@ -2,7 +2,7 @@
   "milestones": [
     {
       "id": "M1",
-      "name": "Event contract and seed freeze",
+      "name": "Event contract, schema, and seed freeze",
       "planned_hours": 12,
       "checkpoint": "checkpoints/m1"
     },
@@ -20,7 +20,7 @@
     },
     {
       "id": "M4",
-      "name": "Mutation, trial, and audit",
+      "name": "Mutation, controls, and audit",
       "planned_hours": 12,
       "checkpoint": "checkpoints/m4"
     }

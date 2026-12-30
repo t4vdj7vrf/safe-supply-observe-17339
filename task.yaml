@@ -7,27 +7,30 @@ language: python
 seed: 17339
 stages:
   - id: M1
-    name: Event contract and seed freeze
-    change: Schema, idempotency key, causal order, dirty data inventory
+    name: Event contract, schema, and seed freeze
+    change: Event contract, Postgres schema, idempotency key, causal order, dirty data inventory
   - id: M2
     name: Ingest and trace rebuild
-    change: Dedupe, clock correction, dwell, snapshot rollback
+    change: Dedupe, clock correction, dwell, redacted logs, snapshot rollback
   - id: M3
     name: Metrics, alerts, and grading
-    change: Low cardinality buckets, SLO burn, versioned alerts, tests
+    change: Low cardinality buckets, conservation, SLO burn, versioned alerts, anomaly correlation, tests
   - id: M4
-    name: Mutation, trial, and audit
-    change: Mutants, negative controls, isolated trial, provenance
+    name: Mutation, controls, and audit
+    change: Mutants, negative controls, isolated baseline trial, provenance
 environment:
   workspace: workspace
   containers: docker-compose.yml
-  network: none at run time
+  database: postgres:16-alpine with db/init schema and reference data
+  solve_image: workspace and fixtures/instruction.md only
+  network: internal compose network only, no host ports
 solution:
   solve_script: solution/solve.sh
   reference_patch: solution/reference.patch
   alternative_patch: solution/alt_impl.patch
 tests:
   behaviour: tests/test_outputs.py
+  modules: tests/test_modules.py
   anti_cheat: tests/test_anti_cheat.py
   runner: python3 -m unittest discover -s tests
 verification:
