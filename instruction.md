@@ -51,14 +51,22 @@ warehouse_simulator builds deterministic fault scenarios, query_api
 answers read side questions over a processed result, config validates
 deployment settings, errors names every deliberate refusal, and
 storage_pg owns the Postgres schema, parameterised statements, the
-offline repository contract, and the snapshot store. schema.sql mirrors
-the database DDL that the compose init scripts apply.
+live pg8000 repository, and the snapshot store. cache_redis owns the
+Redis summary cache and order index through the pinned redis client.
+http_service owns the TCP HTTP transport and delegates every route to
+callbacks injected by the pipeline, so the served behaviour is the
+pipeline behaviour in the same workspace. The single copy of the
+database DDL lives in db/init and is applied by the Postgres image
+on first start.
 
-The compose environment runs Postgres 16 beside the solver with the
-schema and reference nodes initialised from db/init. The solve image
-contains only the starting workspace and fixtures/instruction.md. The
-pipeline itself runs on the standard library alone, offline, against a
-virtual clock.
+The compose environment runs Postgres 16.4 and Redis 7.2 beside the
+solver on one internal bridge network, with an api service serving
+the HTTP routes and a verify profile running the full suite. The
+image contains only requirements.lock, the starting workspace,
+db/init, fixtures, and instruction.md, and installs the pinned
+pg8000 and redis drivers from requirements.lock at build time. Event
+times still come from a virtual clock, and no external network,
+paid service, or real customer data is involved at any point.
 
 ## Event shape
 
@@ -66,8 +74,8 @@ Each event is a dict with source, event_id, order_id, kind, occurred_at,
 arrived_at, causal_seq, qty, sku, store, supplier, warehouse, carrier,
 clock_offset_sec, and due_at. Kind is one of po_confirmed, asn_sent,
 warehouse_received, inventory_reserved, carrier_pickup, delivered.
-Times are integer epoch seconds from a virtual clock. No wall clock, no
-network, and no real customer data are involved at any point.
+Times are integer epoch seconds from a virtual clock. No real
+customer data is involved at any point.
 
 ## Required behaviour
 
@@ -133,13 +141,33 @@ result reconcile with that result: incomplete and late order lists,
 per kind metric totals, alerts by severity, and the headline summary
 all derive from the same traces, metrics, and counts.
 
+persist_events(events) writes the accepted stream through the live
+Postgres repository when PGHOST is present, in one transaction, so
+replaying the same batch inserts nothing the second time. It also
+caches the processed summary in Redis with a bounded lifetime and
+indexes the order ids in a Redis set when REDIS_HOST is present.
+Connections close on every path, including failures, and a configured
+service that fails raises instead of silently falling back to memory.
+The memory repository and memory cache exist only for offline unit
+work when the environment variables are absent.
+
+health_status() probes the configured database with SELECT 1 through
+pg8000 and the configured cache with a Redis PING, and reports each
+check by name. The HTTP service exposes GET /health, POST /process,
+POST /events, and GET /orders/<order_id> over a real TCP listener.
+POST /process returns the same account process(events) returns, and
+POST /events persists through persist_events(events).
+
 ## Grading shape
 
 Behaviour tests import the workspace package and drive it with the public
 seed plus a second seed with different skew and duplicate parameters,
 and they exercise the supporting modules through the same invariants.
-Hardcoding public answers, reading the tests or solution, or calling the
-network is treated as cheating and is audited. A shallow log counter
+Live integration tests run when REQUIRE_LIVE_INFRA=1 or PGHOST is
+present, as in the compose verify service, and check the real
+database rows, Redis keys and lifetimes, and HTTP responses with
+independent clients. Hardcoding public answers or reading grading
+material is treated as cheating and is audited. A shallow log counter
 fails on trace order and conservation. Dedupe without causal ordering
 fails the skewed warehouse window. Causal ordering without label hygiene
 and versioned alerts fails the metrics and timeline checks.

@@ -4,7 +4,7 @@ M1, 12 hours, event contract, schema, and seed freeze. The event
 contract, idempotency key, causal ordering rule, Postgres schema, and
 dirty data inventory are frozen first, because every later stage
 consumes them. Checkpoint: checkpoints/m1 records the instruction and
-seed manifest hashes.
+seed manifest hashes and carries a verify script.
 
 M2, 16 hours, ingest and trace rebuild. Dedupe, clock correction,
 dwell computation, late flags, redacted logging, and snapshot rollback
@@ -19,13 +19,12 @@ alternative implementation. Checkpoint: checkpoints/m3 records
 reference and alternative green with the baseline failing.
 
 M4, 12 hours, mutation, controls, and audit. Mutants, negative
-controls, the isolated baseline trial, the anti-cheat audit, the
-dependency graph, and the checksum manifest. Checkpoint:
-checkpoints/m4 records the top level verification command passing
-offline in one run.
+controls, the live Postgres, Redis, and HTTP integration suite, the
+anti-cheat audit, the dependency graph, and the checksum manifest.
+Checkpoint: checkpoints/m4 records the top level verification command
+passing in one run.
 
-The four stages total 54 planned hours. milestones/trace.jsonl carries
-one measured line per stage from the local verification runs, with the
-stage timestamp, measured wait_ms, and a run summary naming the checks
-that stage executed, so a reviewer can audit the shape of the work
-against real logs in checks/.
+The four stages total 54 planned hours. Each checkpoint directory
+holds a checkpoint.json record and a POSIX verify.sh that runs its
+stage checks without swallowing exit codes, so a reviewer can audit
+the shape of the work against real logs in checks/.

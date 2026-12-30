@@ -4,6 +4,7 @@ category: B4 harbor task
 domain: supply chain collaboration
 difficulty: hard
 language: python
+version: v3.0.0
 seed: 17339
 stages:
   - id: M1
@@ -17,13 +18,16 @@ stages:
     change: Low cardinality buckets, conservation, SLO burn, versioned alerts, anomaly correlation, tests
   - id: M4
     name: Mutation, controls, and audit
-    change: Mutants, negative controls, isolated baseline trial, provenance
+    change: Mutants, negative controls, live integration, provenance
 environment:
   workspace: workspace
   containers: docker-compose.yml
-  database: postgres:16-alpine with db/init schema and reference data
-  solve_image: workspace and fixtures/instruction.md only
-  network: internal compose network only, no host ports
+  database: postgres:16.4-alpine with db/init schema and reference data
+  cache: redis:7.2-alpine summary cache and order index
+  api: ThreadingHTTPServer service on the internal network
+  drivers: pg8000 and redis pinned in requirements.lock
+  solve_image: requirements.lock, workspace, db/init, fixtures, and instruction.md only
+  network: internal compose bridge network only, no host ports
 solution:
   solve_script: solution/solve.sh
   reference_patch: solution/reference.patch
@@ -32,13 +36,15 @@ tests:
   behaviour: tests/test_outputs.py
   modules: tests/test_modules.py
   anti_cheat: tests/test_anti_cheat.py
+  live_integration: tests/test_live_integration.py
   runner: python3 -m unittest discover -s tests
 verification:
   command: bash checks/verify.sh
+  live_command: docker compose run --rm verify
 resources:
   cpus: 2
   memory_gb: 4
 timeouts:
   solve_seconds: 7200
-  verify_seconds: 600
+  verify_seconds: 900
 license: MIT

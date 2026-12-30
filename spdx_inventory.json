@@ -1,0 +1,18 @@
+{
+  "ai_training_evaluation_grant": true,
+  "components": [
+    {"name": "CPython", "role": "runtime", "spdx": "PSF-2.0", "version": "3.12.7"},
+    {"name": "pg8000", "role": "direct Postgres driver", "spdx": "BSD-3-Clause", "version": "1.31.2"},
+    {"name": "redis", "role": "direct Redis client", "spdx": "MIT", "version": "5.2.1"},
+    {"name": "scramp", "role": "pg8000 dependency", "spdx": "MIT-0", "version": "1.5.0"},
+    {"name": "asn1crypto", "role": "scramp dependency", "spdx": "MIT", "version": "1.5.1"},
+    {"name": "python-dateutil", "role": "pg8000 dependency", "spdx": "Apache-2.0 OR BSD-3-Clause", "version": "2.9.0.post0"},
+    {"name": "six", "role": "python-dateutil dependency", "spdx": "MIT", "version": "1.17.0"},
+    {"name": "python base image", "role": "container base", "spdx": "PSF-2.0", "version": "3.12.7-slim-bookworm"},
+    {"name": "Postgres", "role": "database service", "spdx": "PostgreSQL", "version": "16.4-alpine"},
+    {"name": "Redis server", "role": "cache service", "spdx": "BSD-3-Clause", "version": "7.2-alpine"},
+    {"name": "Alpine base", "role": "service image base", "spdx": "MIT", "version": "3.x"}
+  ],
+  "copyleft_components": [],
+  "package_license": "MIT"
+}
