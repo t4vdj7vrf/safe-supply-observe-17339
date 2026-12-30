@@ -81,6 +81,12 @@ class IngestTests(unittest.TestCase):
         result = p.ingest([late_stamp, skewed])
         self.assertEqual([e["event_id"] for e in result["events"]], ["a", "b"])
 
+    def test_ingest_order_ignores_arrival_lag(self):
+        early_scan_late_arrival = ev(seq=1, at=1000, arrived=9000, event_id="a")
+        later_scan_fast_arrival = ev(seq=2, at=2000, arrived=2060, event_id="b")
+        result = p.ingest([later_scan_fast_arrival, early_scan_late_arrival])
+        self.assertEqual([e["event_id"] for e in result["events"]], ["a", "b"])
+
 
 class TraceTests(unittest.TestCase):
     def test_corrected_time_subtracts_offset(self):

@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
-# Apply the reference solution to the workspace. The unified diff is
-# applied by an embedded pure Python applier, so a slim offline image
-# without external diff tooling can still run this script.
+# Apply a solution to the workspace. By default the reference patch
+# repairs each stage module in place. With ALT=1 the alternative patch
+# applies instead: an immutable event log rebuild with exact rational
+# SLO arithmetic. The unified diff is applied by an embedded pure
+# Python applier, so a slim offline image without external diff
+# tooling can still run this script. Both paths are idempotent on a
+# clean starting workspace.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:-$ROOT/workspace}"
-python3 - "$ROOT/solution/reference.patch" "$TARGET" <<'PYEOF'
+if [ "${ALT:-0}" = "1" ]; then
+  PATCH="$ROOT/solution/alt_impl.patch"
+  LABEL="alternative implementation"
+else
+  PATCH="$ROOT/solution/reference.patch"
+  LABEL="reference solution"
+fi
+python3 - "$PATCH" "$TARGET" <<'PYEOF'
 import re
 import sys
 from pathlib import Path
@@ -95,4 +106,4 @@ def apply_patch(patch_path, target_root):
 if __name__ == "__main__":
     apply_patch(sys.argv[1], sys.argv[2])
 PYEOF
-echo "reference solution applied to $TARGET"
+echo "$LABEL applied to $TARGET"
