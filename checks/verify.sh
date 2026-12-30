@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # Top level offline verification for the supply observability task.
 # Proves, in throwaway copies, that the untouched baseline fails, the
-# reference and alternative patches pass, shortcut controls are
-# rejected, mutants are killed, milestone checkpoints replay, the
-# licence scan is clean, the seed manifest reproduces, and the
+# reference and alternative patches pass from a clean starting state
+# through both solve.sh modes, shortcut controls are rejected, at
+# least 28 mutants are killed at a rate of at least 0.88, milestone
+# checkpoints replay, the expanded starting engineering and the
+# Postgres compose environment are present, the licence, punctuation,
+# and secret scans are clean, the seed manifest reproduces, and the
 # checksum manifest matches. No network and no external diff tooling.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -43,6 +46,27 @@ run_suite() {
 run_suite nop none fail
 run_suite oracle "$ROOT/solution/reference.patch" pass
 run_suite alt "$ROOT/solution/alt_impl.patch" pass
+
+# Both solve.sh modes must land on a passing suite from a clean copy.
+for mode in reference alternative; do
+  case_dir="$WORK/solve-$mode"
+  mkdir -p "$case_dir"
+  cp -r "$ROOT/workspace" "$ROOT/tests" "$ROOT/solution" "$case_dir/"
+  if [ "$mode" = "alternative" ]; then
+    ALT=1 bash "$case_dir/solution/solve.sh" "$case_dir/workspace" > "$case_dir/solve.out" 2>&1
+  else
+    bash "$case_dir/solution/solve.sh" "$case_dir/workspace" > "$case_dir/solve.out" 2>&1
+  fi
+  if [ $? -ne 0 ]; then
+    bad "solve.sh $mode did not apply"
+    tail -n 20 "$case_dir/solve.out"
+  elif (cd "$case_dir" && "$PY" -m unittest discover -s tests > suite.out 2>&1); then
+    note "solve.sh $mode outcome=pass"
+  else
+    bad "solve.sh $mode suite failed"
+    tail -n 20 "$case_dir/suite.out"
+  fi
+done
 
 if "$PY" "$ROOT/checks/negative_controls.py" --out "$WORK/negative_controls.json"; then
   note "negative controls all rejected"
@@ -93,7 +117,7 @@ import pathlib
 import sys
 
 root = pathlib.Path(sys.argv[1])
-denylist = ["gpl", "agpl", "lgpl", "mpl", "psycopg2", "mysqlclient", "certifi"]
+denylist = ["gpl", "agpl", "lgpl", "mpl", "sspl", "psycopg2", "mysqlclient", "certifi"]
 requirements = (root / "requirements.txt").read_text().lower()
 for needle in denylist:
     assert needle not in requirements, "copyleft pin %s" % needle
@@ -101,7 +125,7 @@ inventory = json.loads((root / "checks" / "spdx_inventory.json").read_text())
 assert inventory["copyleft_components"] == []
 for component in inventory["components"]:
     spdx = component["spdx"].lower()
-    for needle in ("gpl", "agpl", "lgpl", "mpl-"):
+    for needle in ("gpl", "agpl", "lgpl", "mpl-", "sspl"):
         assert needle not in spdx, component
 assert (root / "LICENSE").is_file()
 assert (root / "NOTICE_AND_PROVENANCE.md").is_file()
@@ -111,6 +135,75 @@ then
   note "spdx scan ok"
 else
   bad "spdx scan"
+fi
+
+# Expanded starting engineering, database environment, image boundary,
+# banned punctuation, and secret hygiene.
+if "$PY" - "$ROOT" <<'PYEOF'
+import pathlib
+import re
+import sys
+
+root = pathlib.Path(sys.argv[1])
+base = root / "workspace" / "supply_observe"
+sources = [p for p in base.iterdir() if p.suffix in (".py", ".sql")]
+src_bytes = sum(p.stat().st_size for p in sources)
+assert len(sources) >= 15, "starting modules %d" % len(sources)
+assert src_bytes >= 42000, "starting source bytes %d" % src_bytes
+for name in ("supply_models.py", "trace_propagator.py", "span_collector.py",
+             "structured_logger.py", "pii_redactor.py", "slo_evaluator.py",
+             "alert_router.py", "anomaly_correlator.py",
+             "warehouse_simulator.py", "query_api.py", "storage_pg.py",
+             "schema.sql"):
+    assert (base / name).is_file(), "missing module %s" % name
+compose = (root / "docker-compose.yml").read_text()
+assert "postgres:16-alpine" in compose
+assert "docker-entrypoint-initdb.d" in compose
+assert "pg_isready" in compose
+assert (root / "db" / "init" / "001_schema.sql").is_file()
+assert (root / "db" / "init" / "002_reference_data.sql").is_file()
+assert (root / "db" / "migrations" / "001_supply_observability.sql").is_file()
+schema = (root / "db" / "init" / "001_schema.sql").read_text()
+assert "PRIMARY KEY (source, event_id)" in schema
+dockerfile = (root / "Dockerfile").read_text()
+assert "COPY workspace /workspace" in dockerfile
+assert "COPY fixtures/instruction.md" in dockerfile
+for forbidden in ("COPY tests", "COPY solution", "COPY checkpoints",
+                  "COPY checks", "COPY milestones"):
+    assert forbidden not in dockerfile, forbidden
+banned_chars = [chr(code) for code in (0x2013, 0x2014, 0x2022, 0x2190, 0x2192)]
+bold_label = re.compile(r"\*\*[^*\n]+:\*\*")
+secret_patterns = [
+    re.compile(r"(api[_-]?key|access[_-]?token|client[_-]?secret)\s*[:=]\s*['\"][^'\"]+['\"]", re.I),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
+    re.compile("adoption" + "_url"),
+    re.compile(r"password\s*[:=]\s*['\"][^'\"]+['\"]", re.I),
+]
+scanned = 0
+for path in root.rglob("*"):
+    if not path.is_file():
+        continue
+    if ".git" in path.parts or "__pycache__" in path.parts:
+        continue
+    if path.suffix not in (".py", ".md", ".yml", ".yaml", ".json", ".jsonl",
+                           ".sql", ".sh", ".txt", ".patch", ".out", ""):
+        continue
+    if path.name == "checksums.sha256":
+        continue
+    text = path.read_text(encoding="utf-8", errors="strict")
+    scanned += 1
+    for char in banned_chars:
+        assert char not in text, "banned punctuation in %s" % path
+    assert not bold_label.search(text), "bold label list in %s" % path
+    for pattern in secret_patterns:
+        assert not pattern.search(text), "secret pattern in %s" % path
+print("verify: structure ok src_files=%d src_bytes=%d scanned=%d"
+      % (len(sources), src_bytes, scanned))
+PYEOF
+then
+  note "structure and hygiene ok"
+else
+  bad "structure and hygiene"
 fi
 
 # Committed evidence logs must be present.

@@ -5,26 +5,30 @@
     {
       "control": "arrival_order_trace",
       "description": "Trace nodes sorted by arrival instead of causal sequence.",
+      "file": "trace_propagator.py",
       "rejected": true,
       "suite_tail": "FAILED (failures=1)"
     },
     {
       "control": "drop_late_backfill",
       "description": "Late events discarded at ingest instead of revising the timeline.",
+      "file": "pipeline.py",
       "rejected": true,
-      "suite_tail": "FAILED (failures=5, errors=1)"
+      "suite_tail": "FAILED (failures=7, errors=1)"
     },
     {
       "control": "high_cardinality_labels",
-      "description": "SKU and store promoted into metric labels and bucket keys.",
+      "description": "SKU and store promoted into metric labels.",
+      "file": "pii_redactor.py",
       "rejected": true,
       "suite_tail": "FAILED (failures=1)"
     },
     {
       "control": "no_dedupe_replay",
       "description": "Every redelivery counted again, so replay inflates quantities.",
+      "file": "pipeline.py",
       "rejected": true,
-      "suite_tail": "FAILED (failures=7)"
+      "suite_tail": "FAILED (failures=9)"
     }
   ]
 }

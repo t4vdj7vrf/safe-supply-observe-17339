@@ -1,11 +1,11 @@
---- a/supply_observe/pipeline.py
-+++ b/supply_observe/pipeline.py
-@@ -22,7 +22,7 @@
-     "delivered",
- )
- KIND_RANK = {kind: rank for rank, kind in enumerate(KINDS)}
+--- a/supply_observe/pii_redactor.py
++++ b/supply_observe/pii_redactor.py
+@@ -16,7 +16,7 @@
+ import hashlib
+ import re
+ 
 -LOW_CARDINALITY_LABELS = ("kind", "warehouse", "carrier", "supplier")
 +LOW_CARDINALITY_LABELS = ("kind", "warehouse", "carrier", "supplier", "sku", "store")
  HIGH_CARDINALITY_FIELDS = ("sku", "store", "order_id", "event_id")
- LATE_THRESHOLD_SEC = 86400
- REQUIRED_FIELDS = (
+ IDENTIFIER_FIELDS = HIGH_CARDINALITY_FIELDS + ("trace_id", "span_id")
+ _EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")

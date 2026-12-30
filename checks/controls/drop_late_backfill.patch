@@ -1,11 +1,11 @@
 --- a/supply_observe/pipeline.py
 +++ b/supply_observe/pipeline.py
-@@ -75,6 +75,8 @@
+@@ -78,6 +78,8 @@
              duplicates += 1
              continue
          seen.add(key)
-+        if int(event["arrived_at"]) - corrected_time(event) > LATE_THRESHOLD_SEC:
++        if int(event["arrived_at"]) - _corrected_time(event) > 86400:
 +            continue
          accepted.append(event)
-     accepted.sort(
-         key=lambda e: (
+     accepted.sort(key=ingest_key)
+     return {

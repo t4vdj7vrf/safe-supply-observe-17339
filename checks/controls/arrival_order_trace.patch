@@ -1,19 +1,16 @@
---- a/supply_observe/pipeline.py
-+++ b/supply_observe/pipeline.py
-@@ -114,15 +114,7 @@
-         grouped.setdefault(event["order_id"], []).append(event)
-     traces = {}
-     for order_id, order_events in grouped.items():
--        ordered = sorted(
--            order_events,
--            key=lambda e: (
--                int(e["causal_seq"]),
--                corrected_time(e),
--                KIND_RANK[e["kind"]],
--                e["event_id"],
--            ),
--        )
-+        ordered = sorted(order_events, key=lambda e: int(e["arrived_at"]))
-         nodes = [_node(event) for event in ordered]
-         for position, node in enumerate(nodes):
-             if position + 1 < len(nodes):
+--- a/supply_observe/trace_propagator.py
++++ b/supply_observe/trace_propagator.py
+@@ -69,12 +69,7 @@
+     then the fixed kind order, then event identity for stability.
+     Arrival order never reorders history.
+     """
+-    return (
+-        int(event["causal_seq"]),
+-        corrected_time(event),
+-        KIND_RANK[event["kind"]],
+-        str(event["event_id"]),
+-    )
++    return (int(event["arrived_at"]), str(event["event_id"]))
+ 
+ 
+ def ingest_key(event):

@@ -1,5 +1,5 @@
 control arrival_order_trace rejected=True FAILED (failures=1)
-control drop_late_backfill rejected=True FAILED (failures=5, errors=1)
+control drop_late_backfill rejected=True FAILED (failures=7, errors=1)
 control high_cardinality_labels rejected=True FAILED (failures=1)
-control no_dedupe_replay rejected=True FAILED (failures=7)
+control no_dedupe_replay rejected=True FAILED (failures=9)
 negative_controls controls=4 rejected=4

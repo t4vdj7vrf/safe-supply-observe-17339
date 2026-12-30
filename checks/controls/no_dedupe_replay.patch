@@ -1,10 +1,10 @@
 --- a/supply_observe/pipeline.py
 +++ b/supply_observe/pipeline.py
-@@ -73,7 +73,6 @@
-         key = (event["source"], event["event_id"])
+@@ -76,7 +76,6 @@
+         key = idempotency_key(event)
          if key in seen:
              duplicates += 1
 -            continue
          seen.add(key)
          accepted.append(event)
-     accepted.sort(
+     accepted.sort(key=ingest_key)
