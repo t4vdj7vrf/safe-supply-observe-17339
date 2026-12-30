@@ -14,8 +14,8 @@ import tempfile
 root = pathlib.Path(sys.argv[1])
 for patch in ("reference.patch", "alt_impl.patch"):
     with tempfile.TemporaryDirectory() as tmp:
-        work = pathlib.Path(tmp) / "workspace"
-        shutil.copytree(root / "workspace", work)
+        work = pathlib.Path(tmp)
+        shutil.copytree(root / "workspace", work / "workspace")
         run = subprocess.run(
             ["git", "apply", "--check", str(root / "solution" / patch)],
             cwd=str(work), capture_output=True, text=True,

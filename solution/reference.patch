@@ -1,7 +1,7 @@
-diff --git a/supply_observe/alert_router.py b/supply_observe/alert_router.py
+diff --git a/workspace/supply_observe/alert_router.py b/workspace/supply_observe/alert_router.py
 index bd78198..c3a672d 100644
---- a/supply_observe/alert_router.py
-+++ b/supply_observe/alert_router.py
+--- a/workspace/supply_observe/alert_router.py
++++ b/workspace/supply_observe/alert_router.py
 @@ -6,8 +6,9 @@ time, and an undelivered order counts against the budget. Routing then
  decides who hears about an alert, honouring suppression windows so a
  known warehouse outage does not page the same team every minute.
@@ -45,10 +45,10 @@ index bd78198..c3a672d 100644
                  "late_order_ids": sorted(late),
              }
          )
-diff --git a/supply_observe/inventory_ledger.py b/supply_observe/inventory_ledger.py
+diff --git a/workspace/supply_observe/inventory_ledger.py b/workspace/supply_observe/inventory_ledger.py
 index ea4cb3e..954ba2a 100644
---- a/supply_observe/inventory_ledger.py
-+++ b/supply_observe/inventory_ledger.py
+--- a/workspace/supply_observe/inventory_ledger.py
++++ b/workspace/supply_observe/inventory_ledger.py
 @@ -8,8 +8,8 @@ checks relations between totals rather than demanding equality. A
  violation names the order and the broken relation so an operator can
  walk straight to the offending scans.
@@ -90,10 +90,10 @@ index ea4cb3e..954ba2a 100644
  
  
  def conservation(accepted_events):
-diff --git a/supply_observe/metrics_registry.py b/supply_observe/metrics_registry.py
+diff --git a/workspace/supply_observe/metrics_registry.py b/workspace/supply_observe/metrics_registry.py
 index c4756f5..7a90001 100644
---- a/supply_observe/metrics_registry.py
-+++ b/supply_observe/metrics_registry.py
+--- a/workspace/supply_observe/metrics_registry.py
++++ b/workspace/supply_observe/metrics_registry.py
 @@ -7,8 +7,8 @@ that proves the label gate held. Bucket totals must always reconcile
  with the accepted event count, which is how operators know dedupe and
  metrics agree about the same stream.
@@ -114,10 +114,10 @@ index c4756f5..7a90001 100644
          parts.append("%s=%s" % (name, labels.get(name)))
      return "|".join(parts)
  
-diff --git a/supply_observe/pii_redactor.py b/supply_observe/pii_redactor.py
+diff --git a/workspace/supply_observe/pii_redactor.py b/workspace/supply_observe/pii_redactor.py
 index a8a6ca8..b1590d7 100644
---- a/supply_observe/pii_redactor.py
-+++ b/supply_observe/pii_redactor.py
+--- a/workspace/supply_observe/pii_redactor.py
++++ b/workspace/supply_observe/pii_redactor.py
 @@ -7,8 +7,10 @@ records leaks operational identifiers into every sink. This module is
  the single gate both paths pass through, so the allowlist lives in
  exactly one place.
@@ -184,10 +184,10 @@ index a8a6ca8..b1590d7 100644
      return len(combos)
  
  
-diff --git a/supply_observe/pipeline.py b/supply_observe/pipeline.py
+diff --git a/workspace/supply_observe/pipeline.py b/workspace/supply_observe/pipeline.py
 index e7ae762..db0adce 100644
---- a/supply_observe/pipeline.py
-+++ b/supply_observe/pipeline.py
+--- a/workspace/supply_observe/pipeline.py
++++ b/workspace/supply_observe/pipeline.py
 @@ -43,8 +43,9 @@ from . import (
  )
  from .pii_redactor import metric_labels as _metric_labels
@@ -260,10 +260,10 @@ index e7ae762..db0adce 100644
      result = process(events)
      store.save(name, result, validated=True)
      return result
-diff --git a/supply_observe/slo_evaluator.py b/supply_observe/slo_evaluator.py
+diff --git a/workspace/supply_observe/slo_evaluator.py b/workspace/supply_observe/slo_evaluator.py
 index 14b5836..2d33a1a 100644
---- a/supply_observe/slo_evaluator.py
-+++ b/supply_observe/slo_evaluator.py
+--- a/workspace/supply_observe/slo_evaluator.py
++++ b/workspace/supply_observe/slo_evaluator.py
 @@ -7,8 +7,9 @@ every time, and an unknown version is refused rather than silently
  mapped to the newest rules. That pinning is what makes an incident
  review reproducible weeks later.
@@ -312,10 +312,10 @@ index 14b5836..2d33a1a 100644
 +    if not 0 < target < 1:
 +        raise ValidationError("SLO target must lie in (0, 1)")
      return float(target)
-diff --git a/supply_observe/span_collector.py b/supply_observe/span_collector.py
+diff --git a/workspace/supply_observe/span_collector.py b/workspace/supply_observe/span_collector.py
 index 17875f6..4aba98c 100644
---- a/supply_observe/span_collector.py
-+++ b/supply_observe/span_collector.py
+--- a/workspace/supply_observe/span_collector.py
++++ b/workspace/supply_observe/span_collector.py
 @@ -7,8 +7,9 @@ and whether the order completed. It consumes the accepted stream from
  ingest, so dedupe and validation decisions made there flow straight
  into trace shape.
@@ -344,10 +344,10 @@ index 17875f6..4aba98c 100644
          present = {node["kind"] for node in nodes}
          traces[order_id] = {
              "order_id": order_id,
-diff --git a/supply_observe/storage_pg.py b/supply_observe/storage_pg.py
+diff --git a/workspace/supply_observe/storage_pg.py b/workspace/supply_observe/storage_pg.py
 index 79c28d2..613bdd2 100644
---- a/supply_observe/storage_pg.py
-+++ b/supply_observe/storage_pg.py
+--- a/workspace/supply_observe/storage_pg.py
++++ b/workspace/supply_observe/storage_pg.py
 @@ -423,6 +423,8 @@ class SnapshotStore:
          self._snapshots = {}
  
@@ -357,10 +357,10 @@ index 79c28d2..613bdd2 100644
          self._snapshots[name] = copy.deepcopy(payload)
          return name
  
-diff --git a/supply_observe/structured_logger.py b/supply_observe/structured_logger.py
+diff --git a/workspace/supply_observe/structured_logger.py b/workspace/supply_observe/structured_logger.py
 index 9908f11..fa1cb0a 100644
---- a/supply_observe/structured_logger.py
-+++ b/supply_observe/structured_logger.py
+--- a/workspace/supply_observe/structured_logger.py
++++ b/workspace/supply_observe/structured_logger.py
 @@ -6,8 +6,8 @@ serialise to one JSON object per line so they can be shipped to any
  sink without a parser guessing at free text. Sampling is deterministic
  by record key, so replaying a batch emits the same sampled subset.
@@ -372,10 +372,10 @@ index 9908f11..fa1cb0a 100644
  """
  
  import hashlib
-diff --git a/supply_observe/supply_models.py b/supply_observe/supply_models.py
+diff --git a/workspace/supply_observe/supply_models.py b/workspace/supply_observe/supply_models.py
 index e70a804..e7d6434 100644
---- a/supply_observe/supply_models.py
-+++ b/supply_observe/supply_models.py
+--- a/workspace/supply_observe/supply_models.py
++++ b/workspace/supply_observe/supply_models.py
 @@ -109,14 +109,33 @@ def idempotency_key(event):
  def validate_event(event):
      """Return a rejection reason for a malformed event, else None.
@@ -415,10 +415,10 @@ index e70a804..e7d6434 100644
      return None
  
  
-diff --git a/supply_observe/timeline_revisions.py b/supply_observe/timeline_revisions.py
+diff --git a/workspace/supply_observe/timeline_revisions.py b/workspace/supply_observe/timeline_revisions.py
 index ad534c2..f320a20 100644
---- a/supply_observe/timeline_revisions.py
-+++ b/supply_observe/timeline_revisions.py
+--- a/workspace/supply_observe/timeline_revisions.py
++++ b/workspace/supply_observe/timeline_revisions.py
 @@ -6,8 +6,9 @@ rewrite it: revision 1 stays readable and unchanged, revision 2 names
  the backfilled scans and becomes current. Auditors can therefore see
  both what was believed at close and what the backfill changed.
@@ -469,10 +469,10 @@ index ad534c2..f320a20 100644
      }
  
  
-diff --git a/supply_observe/trace_propagator.py b/supply_observe/trace_propagator.py
+diff --git a/workspace/supply_observe/trace_propagator.py b/workspace/supply_observe/trace_propagator.py
 index 1617c72..a25f2c5 100644
---- a/supply_observe/trace_propagator.py
-+++ b/supply_observe/trace_propagator.py
+--- a/workspace/supply_observe/trace_propagator.py
++++ b/workspace/supply_observe/trace_propagator.py
 @@ -7,8 +7,8 @@ other stage asks: what time did this scan really happen, and in what
  order did the spans causally occur. Arrival order is evidence about
  lateness, never about what happened first.

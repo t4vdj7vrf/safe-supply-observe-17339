@@ -29,6 +29,8 @@ def clean(raw):
         return None
     parts = Path(raw).parts
     rel = Path(*parts[1:]) if len(parts) > 1 else Path(raw)
+    if rel.parts and rel.parts[0] == "workspace":
+        rel = Path(*rel.parts[1:])
     if rel.is_absolute() or ".." in rel.parts:
         raise SystemExit("unsafe diff path: %s" % raw)
     return rel

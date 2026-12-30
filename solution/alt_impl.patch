@@ -1,7 +1,7 @@
-diff --git a/supply_observe/pii_redactor.py b/supply_observe/pii_redactor.py
+diff --git a/workspace/supply_observe/pii_redactor.py b/workspace/supply_observe/pii_redactor.py
 index a8a6ca8..70d4009 100644
---- a/supply_observe/pii_redactor.py
-+++ b/supply_observe/pii_redactor.py
+--- a/workspace/supply_observe/pii_redactor.py
++++ b/workspace/supply_observe/pii_redactor.py
 @@ -7,8 +7,9 @@ records leaks operational identifiers into every sink. This module is
  the single gate both paths pass through, so the allowlist lives in
  exactly one place.
@@ -67,10 +67,10 @@ index a8a6ca8..70d4009 100644
  
  
  def audit_labels(events):
-diff --git a/supply_observe/pipeline.py b/supply_observe/pipeline.py
+diff --git a/workspace/supply_observe/pipeline.py b/workspace/supply_observe/pipeline.py
 index e7ae762..87bdb1a 100644
---- a/supply_observe/pipeline.py
-+++ b/supply_observe/pipeline.py
+--- a/workspace/supply_observe/pipeline.py
++++ b/workspace/supply_observe/pipeline.py
 @@ -1,24 +1,23 @@
 -"""Observability pipeline over the full module set.
 +"""Alternative observability pipeline: immutable event log rebuild.
