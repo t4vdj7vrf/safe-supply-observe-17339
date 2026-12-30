@@ -1,16 +1,18 @@
-# Multi component offline environment. Postgres holds the event,
-# trace, metric, alert, revision, and snapshot tables, initialised from
-# db/init on first start. The solve service mounts nothing from the
-# host, which is the anti-cheat boundary: grading material stays
-# outside its filesystem. The verify profile is the only service that
-# can see the whole package, and it mounts it read only. No service
-# publishes a host port and the network is internal, so the stack runs
-# with no external connectivity. The database holds synthetic data
-# only and uses trust authentication inside the internal network, so
-# no credential is stored in this repository.
+# Live multi component environment on one internal bridge network.
+# Postgres holds the event, trace, metric, alert, revision, and
+# snapshot tables, initialised from db/init on first start. Redis
+# caches processed summaries and order indexes. The api service runs
+# the real HTTP service from the workspace package and probes both
+# stores on /health. The solve service mounts only the starting
+# source package. The verify profile mounts the whole package read
+# only and runs the full suite, including live integration against
+# the real database, cache, and HTTP listener. No service publishes
+# a host port. The database holds synthetic data only and uses trust
+# authentication inside the internal network, so no credential is
+# stored in this repository.
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16.4-alpine
     environment:
       POSTGRES_DB: supply_observe
       POSTGRES_USER: observer
@@ -27,16 +29,61 @@ services:
       - observe-net
     mem_limit: 1g
     cpus: 1.0
+  cache:
+    image: redis:7.2-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    networks:
+      - observe-net
+    mem_limit: 512m
+    cpus: 0.5
+  api:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+      cache:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: supply_observe
+      PGUSER: observer
+      REDIS_HOST: cache
+      REDIS_PORT: "6379"
+      API_HOST: 0.0.0.0
+      API_PORT: "8080"
+      REQUIRE_LIVE_INFRA: "1"
+    command: ["python3", "-m", "supply_observe.http_service"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+    networks:
+      - observe-net
+    mem_limit: 1g
+    cpus: 1.0
   solve:
     build: .
     depends_on:
       db:
         condition: service_healthy
+      cache:
+        condition: service_healthy
     environment:
-      SUPPLY_DB_HOST: db
-      SUPPLY_DB_PORT: "5432"
-      SUPPLY_DB_NAME: supply_observe
-      SUPPLY_DB_USER: observer
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: supply_observe
+      PGUSER: observer
+      REDIS_HOST: cache
+      REDIS_PORT: "6379"
+    volumes:
+      - ./workspace/supply_observe:/workspace/supply_observe:ro
+    command: ["python3", "-c", "from supply_observe.seed import seed_manifest; import json; print(json.dumps(seed_manifest(), indent=2, sort_keys=True))"]
     networks:
       - observe-net
     read_only: true
@@ -50,6 +97,19 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      cache:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+    environment:
+      PGHOST: db
+      PGPORT: "5432"
+      PGDATABASE: supply_observe
+      PGUSER: observer
+      REDIS_HOST: cache
+      REDIS_PORT: "6379"
+      API_BASE_URL: http://api:8080
+      REQUIRE_LIVE_INFRA: "1"
     volumes:
       - ./:/repo:ro
     working_dir: /repo
@@ -60,6 +120,7 @@ services:
     cpus: 2.0
 networks:
   observe-net:
+    driver: bridge
     internal: true
 volumes:
   pgdata:
