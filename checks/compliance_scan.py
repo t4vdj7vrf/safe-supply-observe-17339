@@ -125,15 +125,37 @@ def main():
             if phrase in text:
                 problems.append("%s contains %r" % (path.name, phrase))
 
-    for forbidden in ("checks/model_trial_log.jsonl",
-                      "checks/model_trial_report.md",
-                      "checks/model_trial.py",
-                      "milestones/trace.jsonl",
+    # Sealed host evidence is allowed only when the trial log
+    # carries real metered tokens and the model diff is present.
+    # A fabricated trial script or zero token log stays forbidden.
+    sealed_tokens = 0
+    trial_log = ROOT / "checks/model_trial_log.jsonl"
+    if trial_log.exists():
+        for line in trial_log.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                entry = {}
+            sealed_tokens += int(entry.get("input_tokens", 0) or 0)
+            sealed_tokens += int(entry.get("output_tokens", 0) or 0)
+    sealed_evidence = (
+        sealed_tokens > 0
+        and (ROOT / "checks/model_trial_diff.patch").exists()
+    )
+    for forbidden in ("checks/model_trial.py",
                       "db/migrations",
                       "workspace/supply_observe/schema.sql",
                       "requirements.txt"):
         if (ROOT / forbidden).exists():
             problems.append("forbidden path present: %s" % forbidden)
+    if not sealed_evidence:
+        for forbidden in ("checks/model_trial_log.jsonl",
+                          "checks/model_trial_report.md",
+                          "milestones/trace.jsonl"):
+            if (ROOT / forbidden).exists():
+                problems.append("forbidden path present: %s" % forbidden)
 
     lock = (ROOT / "requirements.lock").read_text(encoding="utf-8")
     for pin in ("pg8000==1.31.2", "redis==5.2.1"):

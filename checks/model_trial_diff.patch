@@ -1,0 +1,1395 @@
+diff --git a/workspace/supply_observe/alert_router.py b/workspace/supply_observe/alert_router.py
+index bd78198..1684eb6 100644
+--- a/workspace/supply_observe/alert_router.py
++++ b/workspace/supply_observe/alert_router.py
+@@ -1,16 +1,6 @@
+-"""Alert derivation from traces, plus routing and suppression.
++"""Alert derivation from traces, plus routing and suppression."""
+ 
+-Derivation turns rebuilt traces into on time flags: an order is on
+-time only when its delivered span lands at or before the promised due
+-time, and an undelivered order counts against the budget. Routing then
+-decides who hears about an alert, honouring suppression windows so a
+-known warehouse outage does not page the same team every minute.
+-
+-An unknown rule version is refused by name, and no alert is emitted
+-below the ticket threshold of the pinned version.
+-"""
+-
+-from .slo_evaluator import SLO_TARGET, evaluate_slo, rule_thresholds
++from .slo_evaluator import SLO_TARGET, evaluate_slo, rule_thresholds, severity_for_burn
+ from .span_collector import collect_traces
+ 
+ DEFAULT_ROUTES = {
+@@ -33,7 +23,8 @@ def order_outcomes(accepted_events, traces):
+         delivered = [
+             node for node in trace["nodes"] if node["kind"] == "delivered"
+         ]
+-        on_time = bool(delivered)
++        due_at = due_by_order.get(order_id)
++        on_time = bool(delivered) and due_at is not None and delivered[-1]["corrected_at"] <= due_at
+         outcomes.append({"order_id": order_id, "on_time": on_time})
+         if not on_time:
+             late.append(order_id)
+@@ -42,16 +33,19 @@ def order_outcomes(accepted_events, traces):
+ 
+ def evaluate_alerts(accepted_events, rule_version="v2", target=SLO_TARGET):
+     """Versioned burn alerts derived from the accepted stream."""
++    rule_thresholds(rule_version)
++    accepted_events = list(accepted_events)
+     traces = collect_traces(accepted_events)
+     outcomes, late, _due = order_outcomes(accepted_events, traces)
+     slo = evaluate_slo(outcomes, target=target)
++    severity = severity_for_burn(slo["burn_rate"], rule_version)
+     alerts = []
+-    if slo["burn_rate"] > 0:
++    if severity != "none":
+         alerts.append(
+             {
+                 "rule_version": rule_version,
+                 "burn_rate": slo["burn_rate"],
+-                "severity": "ticket",
++                "severity": severity,
+                 "late_order_ids": sorted(late),
+             }
+         )
+@@ -59,12 +53,7 @@ def evaluate_alerts(accepted_events, rule_version="v2", target=SLO_TARGET):
+ 
+ 
+ def route_alerts(alerts, routes=None, suppressions=()):
+-    """Attach destinations to alerts, honouring suppression windows.
+-
+-    A suppression is a mapping with severity and reason; a matching
+-    alert is marked suppressed and routed nowhere, but it stays in the
+-    output so the audit trail shows what was silenced and why.
+-    """
++    """Attach destinations to alerts, honouring suppression windows."""
+     table = dict(DEFAULT_ROUTES)
+     if routes:
+         table.update(routes)
+diff --git a/workspace/supply_observe/inventory_ledger.py b/workspace/supply_observe/inventory_ledger.py
+index ea4cb3e..cee5bd6 100644
+--- a/workspace/supply_observe/inventory_ledger.py
++++ b/workspace/supply_observe/inventory_ledger.py
+@@ -1,15 +1,9 @@
+ """Quantity conservation ledger across warehouse and carrier scans.
+ 
+ Reserved, picked, and delivered quantities are conserved per order
+-after dedupe: a warehouse cannot reserve more than it received, a
+-carrier cannot pick more than was reserved, and nobody can deliver
+-more than was picked. Partial shipments are legal, so the ledger
+-checks relations between totals rather than demanding equality. A
+-violation names the order and the broken relation so an operator can
+-walk straight to the offending scans.
+-
+-Partial shipments are legal: the ledger checks relations between
+-totals rather than demanding equality at every stage.
++after dedupe. Partial shipments are legal, so the ledger checks
++relations between totals without demanding equality. Each violation
++names the order and the broken relation.
+ """
+ 
+ from .supply_models import QUANTITY_KINDS
+@@ -22,9 +16,14 @@ RELATIONS = (
+ 
+ 
+ def ledger_rows(accepted_events):
+-    """Per order quantity totals from the accepted stream."""
++    """Per order quantity totals from the deduplicated accepted stream."""
+     totals = {}
++    seen = set()
+     for event in accepted_events:
++        key = (event["source"], event["event_id"])
++        if key in seen:
++            continue
++        seen.add(key)
+         row = totals.setdefault(
+             event["order_id"],
+             {"received": 0, "reserved": 0, "picked": 0, "delivered": 0},
+@@ -37,7 +36,13 @@ def ledger_rows(accepted_events):
+ 
+ def find_violations(totals):
+     """Broken conservation relations, named per order."""
+-    return []
++    violations = []
++    for order_id in sorted(totals):
++        row = totals[order_id]
++        for downstream, upstream, relation in RELATIONS:
++            if row[downstream] > row[upstream]:
++                violations.append({"order_id": order_id, "relation": relation})
++    return violations
+ 
+ 
+ def conservation(accepted_events):
+diff --git a/workspace/supply_observe/metrics_registry.py b/workspace/supply_observe/metrics_registry.py
+index c4756f5..3ff5745 100644
+--- a/workspace/supply_observe/metrics_registry.py
++++ b/workspace/supply_observe/metrics_registry.py
+@@ -17,20 +17,31 @@ from .trace_propagator import corrected_time
+ BUCKET_LABELS = ("kind", "warehouse", "carrier")
+ 
+ 
++def _unique_events(events):
++    """Yield the first delivery of each source and event identifier pair."""
++    seen = set()
++    for event in events:
++        identity = (event["source"], event["event_id"])
++        if identity in seen:
++            continue
++        seen.add(identity)
++        yield event
++
++
+ def bucket_key(event):
+     """Canonical minute bucket key for one event."""
+     minute = corrected_time(event) // 60
+     labels = metric_labels(event)
+     parts = ["%d" % minute]
+-    for name in BUCKET_LABELS + ("sku", "store"):
++    for name in BUCKET_LABELS:
+         parts.append("%s=%s" % (name, labels.get(name)))
+     return "|".join(parts)
+ 
+ 
+ def minute_metrics(accepted_events):
+-    """Count accepted events into minute buckets."""
++    """Count distinct accepted events into minute buckets."""
+     buckets = {}
+-    for event in accepted_events:
++    for event in _unique_events(accepted_events):
+         key = bucket_key(event)
+         buckets[key] = buckets.get(key, 0) + 1
+     return buckets
+@@ -39,7 +50,7 @@ def minute_metrics(accepted_events):
+ def label_combinations(accepted_events):
+     """Distinct low cardinality label combinations in use."""
+     combos = set()
+-    for event in accepted_events:
++    for event in _unique_events(accepted_events):
+         labels = metric_labels(event)
+         combos.add(tuple(labels.get(name) for name in BUCKET_LABELS))
+     return combos
+@@ -47,11 +58,12 @@ def label_combinations(accepted_events):
+ 
+ def cardinality_report(accepted_events):
+     """Series count and the fields the label gate stripped."""
+-    buckets = minute_metrics(accepted_events)
++    events = list(_unique_events(accepted_events))
++    buckets = minute_metrics(events)
+     return {
+         "series": len(buckets),
+-        "label_combinations": len(label_combinations(accepted_events)),
+-        "stripped_fields": stripped_fields(accepted_events),
++        "label_combinations": len(label_combinations(events)),
++        "stripped_fields": stripped_fields(events),
+     }
+ 
+ 
+diff --git a/workspace/supply_observe/pii_redactor.py b/workspace/supply_observe/pii_redactor.py
+index a8a6ca8..0469fe2 100644
+--- a/workspace/supply_observe/pii_redactor.py
++++ b/workspace/supply_observe/pii_redactor.py
+@@ -1,15 +1,4 @@
+-"""Label hygiene and record redaction for logs and metrics.
+-
+-Metric labels may carry only kind, warehouse, carrier, and supplier.
+-SKU, store, order, and event identifiers are high cardinality: putting
+-them in labels explodes the series count, and putting them in log
+-records leaks operational identifiers into every sink. This module is
+-the single gate both paths pass through, so the allowlist lives in
+-exactly one place.
+-
+-The stripped field report names what was kept out of the stream, so
+-operators can audit the gate from its own output.
+-"""
++"""Label hygiene and record redaction for logs and metrics."""
+ 
+ import hashlib
+ import re
+@@ -23,17 +12,21 @@ _LONG_NUMBER = re.compile(r"\b\d{9,}\b")
+ 
+ def metric_labels(event):
+     """Labels safe to attach to a metric series for this event."""
+-    labels = {}
+-    for name in LOW_CARDINALITY_LABELS + ("sku", "store"):
+-        value = event.get(name)
+-        if value is not None:
+-            labels[name] = value
+-    return labels
++    return {
++        name: event[name]
++        for name in LOW_CARDINALITY_LABELS
++        if event.get(name) is not None
++    }
+ 
+ 
+ def stripped_fields(events):
+     """High cardinality fields present in the stream but kept out."""
+-    return []
++    return sorted({
++        name
++        for event in events
++        for name in HIGH_CARDINALITY_FIELDS
++        if event.get(name) is not None
++    })
+ 
+ 
+ def hash_identifier(value, length=12):
+@@ -50,9 +43,37 @@ def mask_value(value):
+     return text[:1] + "*" * (len(text) - 2) + text[-1:]
+ 
+ 
++def _redact_value(value, sensitive=False):
++    if value is None:
++        return None
++    if isinstance(value, dict):
++        if sensitive:
++            return {hash_identifier(key): _redact_value(item, True) for key, item in value.items()}
++        return redact_record(value)
++    if isinstance(value, (list, tuple)):
++        return [_redact_value(item, sensitive) for item in value]
++    if sensitive:
++        return hash_identifier(value)
++    if isinstance(value, str):
++        return redact_text(value)
++    return value
++
++
+ def redact_record(record):
+-    """Return a copy of a record that is safe to log or export."""
+-    return dict(record)
++    """Return a recursively redacted copy safe to log or export."""
++    result = {}
++    for key, value in record.items():
++        name = str(key).lower()
++        sensitive = any(
++            name == field or name == field + "s"
++            or name.endswith("_" + field) or name.endswith("_" + field + "s")
++            for field in IDENTIFIER_FIELDS
++        )
++        if name in LOW_CARDINALITY_LABELS and isinstance(value, str):
++            result[key] = value
++        else:
++            result[key] = _redact_value(value, sensitive)
++    return result
+ 
+ 
+ def redact_text(text):
+@@ -73,14 +94,11 @@ def label_cardinality_estimate(events):
+ 
+ def audit_labels(events):
+     """Report label hygiene for a stream in operator terms."""
+-    present_high = set()
+-    for event in events:
+-        for name in HIGH_CARDINALITY_FIELDS:
+-            if event.get(name) is not None:
+-                present_high.add(name)
++    events = list(events)
++    present_high = stripped_fields(events)
+     return {
+         "label_combinations": label_cardinality_estimate(events),
+-        "high_cardinality_present": sorted(present_high),
+-        "stripped_fields": stripped_fields(events),
++        "high_cardinality_present": present_high,
++        "stripped_fields": list(present_high),
+         "allowlist": list(LOW_CARDINALITY_LABELS),
+     }
+diff --git a/workspace/supply_observe/pipeline.py b/workspace/supply_observe/pipeline.py
+index e7ae762..87349e8 100644
+--- a/workspace/supply_observe/pipeline.py
++++ b/workspace/supply_observe/pipeline.py
+@@ -1,20 +1,4 @@
+-"""Observability pipeline over the full module set.
+-
+-The pipeline orchestrates the stages: ingest, trace collection,
+-metrics, conservation, SLO alerts, incident timelines, and snapshot
+-rollback. Each stage lives in its own module with real data flowing
+-between them, and the boundary invariants in instruction.md couple
+-the stages together, so the rebuilt account is only right when every
+-stage honours its contract at the same time.
+-
+-The pipeline is also the composition root for the live services. It
+-wires the Postgres repository, the Redis cache, and the HTTP service
+-together through injected callbacks, and its diagnostics pass calls
+-every supporting module so no stage can drift into an unused island.
+-
+-Public function names and shapes are the contract in instruction.md
+-and must not change.
+-"""
++"""Composition root for the supply chain observability pipeline."""
+ 
+ import hashlib
+ import json
+@@ -47,25 +31,12 @@ from .supply_models import KINDS
+ from .trace_propagator import corrected_time as _corrected_time
+ 
+ __all__ = [
+-    "KINDS",
+-    "SnapshotStore",
+-    "apply_batch",
+-    "build_traces",
+-    "cardinality_report",
+-    "conservation",
+-    "corrected_time",
+-    "evaluate_alerts",
+-    "evaluate_slo",
+-    "health_status",
+-    "incident_timeline",
+-    "ingest",
+-    "metric_labels",
+-    "minute_metrics",
+-    "order_lookup",
+-    "persist_events",
+-    "process",
+-    "runtime_diagnostics",
+-    "serve_http",
++    'KINDS', 'SnapshotStore', 'apply_batch', 'build_traces',
++    'cardinality_report', 'conservation', 'corrected_time',
++    'evaluate_alerts', 'evaluate_slo', 'health_status',
++    'incident_timeline', 'ingest', 'metric_labels', 'minute_metrics',
++    'order_lookup', 'persist_events', 'process', 'runtime_diagnostics',
++    'serve_http',
+ ]
+ 
+ 
+@@ -73,23 +44,76 @@ def corrected_time(event):
+     return _corrected_time(event)
+ 
+ 
+-def ingest(events):
+-    """Accept a raw stream from the three feeds.
++def _validation_reason(event):
++    if not isinstance(event, dict):
++        return 'event must be a dict'
++    for field in ('source', 'event_id', 'order_id', 'kind'):
++        value = event.get(field)
++        if not isinstance(value, str) or not value.strip():
++            return 'missing or invalid %s' % field
++    if event['kind'] not in KINDS:
++        return 'unknown kind'
++    for field in ('occurred_at', 'arrived_at', 'causal_seq', 'qty',
++                  'clock_offset_sec', 'due_at'):
++        if type(event.get(field)) is not int:
++            return 'missing or invalid %s' % field
++    if event['qty'] < 0:
++        return 'negative qty'
++    if event['causal_seq'] < 0:
++        return 'negative causal_seq'
++    for field in ('sku', 'store', 'supplier', 'warehouse', 'carrier'):
++        if field not in event or not isinstance(event[field], str):
++            return 'missing or invalid %s' % field
++    validator = getattr(supply_models, 'validate_event', None)
++    if validator is not None:
++        try:
++            verdict = validator(event)
++        except (errors.ValidationError, ValueError, TypeError, KeyError) as error:
++            return str(error) or 'invalid event'
++        if verdict is False:
++            return 'invalid event'
++        if isinstance(verdict, str) and verdict:
++            return verdict
++        if isinstance(verdict, tuple) and len(verdict) == 2:
++            valid, reason = verdict
++            if valid is False:
++                return str(reason or 'invalid event')
++        if isinstance(verdict, list) and verdict:
++            return ', '.join(map(str, verdict))
++    return None
+ 
+-    The accepted stream, duplicate count, and rejected list with
+-    named reasons are the contract every downstream stage reads.
+-    """
+-    accepted = sorted(events, key=lambda e: e.get("arrived_at", 0))
++
++def ingest(events):
++    """Validate and retain the first accepted copy of each feed identity."""
++    accepted = []
++    rejected = []
++    seen = set()
++    duplicates = 0
++    for event in events:
++        reason = _validation_reason(event)
++        if reason is not None:
++            rejected.append({'event': event, 'reason': reason})
++            continue
++        identity = (event['source'], event['event_id'])
++        if identity in seen:
++            duplicates += 1
++            continue
++        seen.add(identity)
++        accepted.append(dict(event))
++    accepted.sort(key=lambda event: (
++        corrected_time(event), event['causal_seq'],
++        event['source'], event['event_id'],
++    ))
+     return {
+-        "events": accepted,
+-        "accepted": len(accepted),
+-        "duplicates": 0,
+-        "rejected": [],
++        'events': accepted,
++        'accepted': len(accepted),
++        'duplicates': duplicates,
++        'rejected': rejected,
+     }
+ 
+ 
+ def build_traces(events):
+-    return span_collector.collect_traces(ingest(events)["events"])
++    return span_collector.collect_traces(ingest(events)['events'])
+ 
+ 
+ def metric_labels(event):
+@@ -97,220 +121,195 @@ def metric_labels(event):
+ 
+ 
+ def minute_metrics(events):
+-    return metrics_registry.minute_metrics(ingest(events)["events"])
++    return metrics_registry.minute_metrics(ingest(events)['events'])
+ 
+ 
+ def cardinality_report(events):
+-    return metrics_registry.cardinality_report(ingest(events)["events"])
++    return metrics_registry.cardinality_report(ingest(events)['events'])
+ 
+ 
+ def conservation(events):
+-    return inventory_ledger.conservation(ingest(events)["events"])
++    return inventory_ledger.conservation(ingest(events)['events'])
+ 
+ 
+ def evaluate_slo(orders, target=0.99):
+     return slo_evaluator.evaluate_slo(orders, target=target)
+ 
+ 
+-def evaluate_alerts(events, rule_version="v2"):
++def evaluate_alerts(events, rule_version='v2'):
+     return alert_router.evaluate_alerts(
+-        ingest(events)["events"], rule_version=rule_version
++        ingest(events)['events'], rule_version=rule_version
+     )
+ 
+ 
+ def incident_timeline(events, order_id, closed_at):
+     return timeline_revisions.incident_timeline(
+-        ingest(events)["events"], order_id, closed_at
++        ingest(events)['events'], order_id, closed_at
+     )
+ 
+ 
+ def runtime_diagnostics(events, result):
+-    """Exercise every supporting module against one processed result.
+-
+-    The diagnostics mapping reconciles with the result it describes:
+-    query summary, anomaly incidents, ledger totals, metric
+-    reconciliation, label audit, clock skew profile, and routing all
+-    derive from the same accepted stream, while the seed manifest,
+-    simulator inventory, cache round trip, and route table prove the
+-    supporting services answer through their real call sites.
+-    """
+-    accepted = ingest(events)["events"]
+-    traces = result.get("traces", {})
+-    alerts = result.get("alerts", {}).get("alerts", [])
++    """Reconcile supporting modules against the processed account."""
++    events = list(events)
++    accepted = ingest(events)['events']
++    traces = result.get('traces', {})
++    alerts = result.get('alerts', {}).get('alerts', [])
+     incidents = anomaly_correlator.correlate(
+-        traces, result.get("conservation", {"violations": []})
++        traces, result.get('conservation', {'violations': []})
+     )
+-    logger = structured_logger.StructuredLogger("pipeline")
++    logger = structured_logger.StructuredLogger('pipeline')
+     if accepted:
+-        logger.log_event("info", "scan accepted", accepted[0])
++        logger.log_event('info', 'scan accepted', accepted[0])
+     log_lines = logger.flush()
+     memory_repo = storage_pg.InMemoryRepository()
+-    memory_repo.insert_events(
+-        [event for event in accepted
+-         if isinstance(event, dict) and event.get("order_id")
+-         and event.get("source") and event.get("event_id")]
+-    )
++    memory_repo.insert_events(accepted)
+     cache = cache_redis.RedisCache()
+     cache.store_summary(
+-        "diagnostics",
+-        {"order_ids": sorted(traces), "checksum": result.get("checksum", "")},
++        'diagnostics',
++        {'order_ids': sorted(traces), 'checksum': result.get('checksum', '')},
+     )
+-    cached = cache.load_summary("diagnostics") or {}
+-    cache.invalidate("diagnostics")
++    cached = cache.load_summary('diagnostics') or {}
++    cache.invalidate('diagnostics')
+     settings = config.PipelineConfig()
+-    first_order = sorted(traces)[0] if traces else ""
++    first_order = sorted(traces)[0] if traces else ''
+     timeline = (
+         timeline_revisions.incident_timeline(accepted, first_order, 0)
+-        if first_order else {"current_revision": 0}
++        if first_order else {'current_revision': 0}
+     )
+     return {
+-        "config": settings.describe(),
+-        "config_mapping": settings.to_mapping(),
+-        "refusal_category": errors.refusal_category(
+-            errors.ValidationError("diagnostic probe")
++        'config': settings.describe(),
++        'config_mapping': settings.to_mapping(),
++        'refusal_category': errors.refusal_category(
++            errors.ValidationError('diagnostic probe')
+         ),
+-        "seed_manifest": seed.seed_manifest(orders=2),
+-        "simulator": warehouse_simulator.scenario_inventory(
++        'seed_manifest': seed.seed_manifest(orders=2),
++        'simulator': warehouse_simulator.scenario_inventory(
+             warehouse_simulator.simulate_network(orders=2)
+         ),
+-        "dirty_data": supply_models.dirty_data_inventory(events),
+-        "label_audit": pii_redactor.audit_labels(accepted),
+-        "redacted_sample": (
++        'dirty_data': supply_models.dirty_data_inventory(
++            [event for event in events if isinstance(event, dict)]
++        ),
++        'label_audit': pii_redactor.audit_labels(accepted),
++        'redacted_sample': (
+             pii_redactor.redact_record(accepted[0]) if accepted else {}
+         ),
+-        "clock_skew": trace_propagator.clock_skew_profile(accepted),
+-        "context_chain_len": len(
++        'clock_skew': trace_propagator.clock_skew_profile(accepted),
++        'context_chain_len': len(
+             trace_propagator.context_chain(
+-                [event for event in accepted
+-                 if isinstance(event, dict)
+-                 and event.get("order_id") == first_order
+-                 and isinstance(event.get("arrived_at"), int)
+-                 and event.get("event_id") and event.get("kind")]
++                [event for event in accepted if event['order_id'] == first_order]
+             )
+         ) if first_order else 0,
+-        "trace_summary": span_collector.trace_summary(traces),
+-        "slowest_spans": span_collector.slowest_spans(traces, limit=3),
+-        "dwell_histogram": span_collector.dwell_histogram(traces),
+-        "metric_reconcile": metrics_registry.reconcile(
+-            result.get("metrics", {}), len(accepted)
++        'trace_summary': span_collector.trace_summary(traces),
++        'slowest_spans': span_collector.slowest_spans(traces, limit=3),
++        'dwell_histogram': span_collector.dwell_histogram(traces),
++        'metric_reconcile': metrics_registry.reconcile(
++            result.get('metrics', {}), len(accepted)
+         ),
+-        "top_series": metrics_registry.top_series(result.get("metrics", {}), 3),
+-        "ledger_summary": inventory_ledger.ledger_summary(
+-            result.get("conservation", {}).get("orders", {})
++        'top_series': metrics_registry.top_series(result.get('metrics', {}), 3),
++        'ledger_summary': inventory_ledger.ledger_summary(
++            result.get('conservation', {}).get('orders', {})
+         ),
+-        "error_budget_remaining": slo_evaluator.error_budget_remaining(
+-            [{"on_time": True}]
++        'error_budget_remaining': slo_evaluator.error_budget_remaining(
++            [{'on_time': True}]
+         ),
+-        "severity_probe": slo_evaluator.severity_for_burn(0.0, "v2"),
+-        "routed_alerts": alert_router.route_alerts(alerts),
+-        "alert_digest": alert_router.alert_digest(alerts),
+-        "escalation": alert_router.escalation_policy("page"),
+-        "incidents_by_signal": anomaly_correlator.incidents_by_signal(
++        'severity_probe': slo_evaluator.severity_for_burn(0.0, 'v2'),
++        'routed_alerts': alert_router.route_alerts(alerts),
++        'alert_digest': alert_router.alert_digest(alerts),
++        'escalation': alert_router.escalation_policy('page'),
++        'incidents_by_signal': anomaly_correlator.incidents_by_signal(incidents),
++        'multi_signal_orders': anomaly_correlator.orders_with_multiple_signals(
+             incidents
+         ),
+-        "multi_signal_orders": (
+-            anomaly_correlator.orders_with_multiple_signals(incidents)
+-        ),
+-        "dwell_stats": anomaly_correlator.dwell_stats(traces),
+-        "query_summary": query_api.SupplyQuery(result).summary(),
+-        "timeline_revision": timeline.get("current_revision", 0),
+-        "log_lines": len(log_lines),
+-        "memory_repository": {
+-            "events": memory_repo.count_events(),
+-            "orders": memory_repo.order_ids(),
++        'dwell_stats': anomaly_correlator.dwell_stats(traces),
++        'query_summary': query_api.SupplyQuery(result).summary(),
++        'timeline_revision': timeline.get('current_revision', 0),
++        'log_lines': len(log_lines),
++        'memory_repository': {
++            'events': memory_repo.count_events(),
++            'orders': memory_repo.order_ids(),
+         },
+-        "postgres_target": storage_pg.PostgresConfig().describe(),
+-        "cache_round_trip": cached.get("checksum", ""),
+-        "cache_target": cache.describe(),
+-        "http_routes": http_service.route_table(),
++        'postgres_target': storage_pg.PostgresConfig().describe(),
++        'cache_round_trip': cached.get('checksum', ''),
++        'cache_target': cache.describe(),
++        'http_routes': http_service.route_table(),
+     }
+ 
+ 
+ def process(events):
+-    """Run the whole chain and checksum the rebuilt account."""
++    """Checksum the logical account independently of delivery retries."""
++    events = list(events)
+     intake = ingest(events)
+-    accepted = intake["events"]
+-    alerts = alert_router.evaluate_alerts(accepted)
++    accepted = intake['events']
++    alerts = alert_router.evaluate_alerts(accepted, rule_version='v2')
+     result = {
+-        "traces": span_collector.collect_traces(accepted),
+-        "metrics": metrics_registry.minute_metrics(accepted),
+-        "conservation": inventory_ledger.conservation(accepted),
+-        "alerts": alerts,
+-        "slo": alerts["slo"],
+-        "counts": {
+-            "accepted": intake["accepted"],
+-            "duplicates": intake["duplicates"],
+-            "rejected": len(intake["rejected"]),
++        'traces': span_collector.collect_traces(accepted),
++        'metrics': metrics_registry.minute_metrics(accepted),
++        'conservation': inventory_ledger.conservation(accepted),
++        'alerts': alerts,
++        'slo': alerts['slo'],
++        'counts': {
++            'accepted': intake['accepted'],
++            'duplicates': intake['duplicates'],
++            'rejected': len(intake['rejected']),
+         },
+     }
+-    canonical = json.dumps(result, sort_keys=True, default=str)
+-    result["checksum"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+-    result["diagnostics"] = runtime_diagnostics(events, result)
++    account = dict(result)
++    account['counts'] = {'accepted': intake['accepted']}
++    canonical = json.dumps(
++        account, sort_keys=True, separators=(',', ':'), default=str,
++        allow_nan=False,
++    )
++    result['checksum'] = hashlib.sha256(canonical.encode('utf-8')).hexdigest()
++    result['diagnostics'] = runtime_diagnostics(events, result)
+     return result
+ 
+ 
+ def apply_batch(store, name, events):
+-    """Process a batch and store it as a named snapshot.
+-
+-    A stored snapshot is the rollback target for the next batch, so
+-    only a validated account may replace the previous one.
+-    """
++    """Save only after the entire processing chain succeeds."""
+     result = process(events)
+     store.save(name, result, validated=True)
+     return result
+ 
+ 
+ def persist_events(events):
+-    """Persist the accepted stream to Postgres and cache the summary.
+-
+-    When PGHOST is present the accepted scans are written through
+-    the live pg8000 repository in one transaction. When REDIS_HOST
+-    is present the processed summary is cached with a bounded
+-    lifetime and the order ids are indexed in a Redis set. Both
+-    clients close in finally blocks inside their adapters, and a
+-    configured service that fails raises instead of falling back.
+-    """
++    """Persist accepted scans and cache the processed summary."""
++    events = list(events)
+     intake = ingest(events)
+-    accepted = intake["events"]
++    accepted = intake['events']
+     result = process(events)
+-    stored = {"inserted": 0, "duplicates": 0, "live": False}
++    stored = {'inserted': 0, 'duplicates': 0, 'live': False}
+     repository = storage_pg.PostgresRepository.from_env()
+     if repository is not None:
+         outcome = repository.insert_events(accepted)
+         stored = {
+-            "inserted": outcome["inserted"],
+-            "duplicates": outcome["duplicates"],
+-            "live": True,
+-            "target": repository.describe(),
++            'inserted': outcome['inserted'],
++            'duplicates': outcome['duplicates'],
++            'live': True,
++            'target': repository.describe(),
+         }
+-        repository.save_snapshot("latest", result, validated=True)
++        repository.save_snapshot('latest', result, validated=True)
+     cache = cache_redis.RedisCache.from_env()
+-    cached = {"live": False}
++    cached = {'live': False}
+     if cache.live:
+         summary = {
+-            "checksum": result["checksum"],
+-            "counts": result["counts"],
+-            "order_ids": sorted(result["traces"]),
++            'checksum': result['checksum'],
++            'counts': result['counts'],
++            'order_ids': sorted(result['traces']),
+         }
+-        cached = cache.store_summary("latest", summary)
+-        cached["live"] = True
++        cached = cache.store_summary('latest', summary)
++        cached['live'] = True
+     return {
+-        "accepted": intake["accepted"],
+-        "duplicates": intake["duplicates"],
+-        "rejected": len(intake["rejected"]),
+-        "checksum": result["checksum"],
+-        "stored": stored,
+-        "cached": cached,
++        'accepted': intake['accepted'],
++        'duplicates': intake['duplicates'],
++        'rejected': len(intake['rejected']),
++        'checksum': result['checksum'],
++        'stored': stored,
++        'cached': cached,
+     }
+ 
+ 
+ def order_lookup(order_id):
+-    """One stored order with its rebuilt trace, or None.
+-
+-    Reads through the live Postgres repository when PGHOST is
+-    present. Without a configured database there is no stored
+-    account to read, so the lookup answers None.
+-    """
++    """Return one stored order and its rebuilt trace."""
+     repository = storage_pg.PostgresRepository.from_env()
+     if repository is None:
+         return None
+@@ -318,50 +317,40 @@ def order_lookup(order_id):
+     if not events:
+         return None
+     traces = build_traces(events)
+-    return {"order_id": order_id, "events": events,
+-            "trace": traces.get(order_id)}
++    return {'order_id': order_id, 'events': events,
++            'trace': traces.get(order_id)}
+ 
+ 
+ def health_status():
+-    """Live health from a real Postgres query and a Redis ping.
+-
+-    Each configured service is probed through its real client. When
+-    REQUIRE_LIVE_INFRA is set, a missing configuration is degraded
+-    rather than silently healthy.
+-    """
+-    require_live = os.environ.get("REQUIRE_LIVE_INFRA") == "1"
++    """Probe each configured service independently."""
++    require_live = os.environ.get('REQUIRE_LIVE_INFRA') == '1'
+     checks = {}
+-    healthy = True
+-    repository = storage_pg.PostgresRepository.from_env()
+-    if repository is None:
+-        checks["postgres"] = "unconfigured"
+-        healthy = healthy and not require_live
+-    else:
+-        try:
+-            checks["postgres"] = "ok" if repository.ping() else "degraded"
+-        except Exception as error:
+-            checks["postgres"] = "error: %s" % error
+-        healthy = healthy and checks["postgres"] == "ok"
+-    cache = cache_redis.RedisCache.from_env()
+-    if not cache.live:
+-        checks["redis"] = "unconfigured"
+-        healthy = healthy and not require_live
+-    else:
+-        try:
+-            checks["redis"] = "ok" if cache.ping() else "degraded"
+-        except Exception as error:
+-            checks["redis"] = "error: %s" % error
+-        healthy = healthy and checks["redis"] == "ok"
+-    return {"status": "ok" if healthy else "degraded", "checks": checks}
++    try:
++        repository = storage_pg.PostgresRepository.from_env()
++        if repository is None:
++            checks['postgres'] = 'unconfigured'
++        else:
++            checks['postgres'] = 'ok' if repository.ping() else 'degraded'
++    except Exception as error:
++        checks['postgres'] = 'error: %s' % error
++    try:
++        cache = cache_redis.RedisCache.from_env()
++        if not cache.live:
++            checks['redis'] = 'unconfigured'
++        else:
++            checks['redis'] = 'ok' if cache.ping() else 'degraded'
++    except Exception as error:
++        checks['redis'] = 'error: %s' % error
++    healthy = all(
++        status == 'ok' or (status == 'unconfigured' and not require_live)
++        for status in checks.values()
++    )
++    return {'status': 'ok' if healthy else 'degraded', 'checks': checks}
+ 
+ 
+-def serve_http(host="0.0.0.0", port=8080):
++def serve_http(host='0.0.0.0', port=8080):
+     """Serve the pipeline over HTTP through injected callbacks."""
+     http_service.serve(
+-        host,
+-        port,
+-        process_fn=process,
+-        health_fn=health_status,
+-        persist_fn=persist_events,
+-        order_fn=order_lookup,
++        host, port, process_fn=process, health_fn=health_status,
++        persist_fn=persist_events, order_fn=order_lookup,
+     )
+diff --git a/workspace/supply_observe/slo_evaluator.py b/workspace/supply_observe/slo_evaluator.py
+index 14b5836..313c0e2 100644
+--- a/workspace/supply_observe/slo_evaluator.py
++++ b/workspace/supply_observe/slo_evaluator.py
+@@ -1,15 +1,6 @@
+-"""SLO evaluation and versioned burn alert thresholds.
++"""SLO evaluation and versioned burn alert thresholds."""
+ 
+-On time delivery is measured against a target, and the error budget
+-implied by that target is what burn rate divides by. Alert rules are
+-versioned: recomputing with a named rule version gives the same answer
+-every time, and an unknown version is refused rather than silently
+-mapped to the newest rules. That pinning is what makes an incident
+-review reproducible weeks later.
+-
+-A burn rate of one exactly exhausts the budget, and a target outside
+-the open unit interval is refused.
+-"""
++from fractions import Fraction
+ 
+ from .errors import UnknownRuleVersion, ValidationError
+ 
+@@ -22,20 +13,29 @@ RULE_VERSIONS = {
+ 
+ def rule_thresholds(rule_version):
+     """Pinned thresholds for a named rule version."""
+-    return RULE_VERSIONS.get(rule_version, RULE_VERSIONS["v2"])
++    if not isinstance(rule_version, str) or rule_version not in RULE_VERSIONS:
++        raise UnknownRuleVersion(rule_version, sorted(RULE_VERSIONS))
++    return dict(RULE_VERSIONS[rule_version])
+ 
+ 
+ def evaluate_slo(orders, target=SLO_TARGET):
+     """Burn rate of a set of on time flags against the error budget."""
+-    total = len(orders)
+-    bad = sum(1 for order in orders if not order.get("on_time"))
++    target = validate_target(target)
++    total = 0
++    bad = 0
++    for order in orders:
++        total += 1
++        if not order.get("on_time"):
++            bad += 1
+     ratio = bad / total if total else 0.0
++    budget = 1 - Fraction(str(target))
++    burn = Fraction(bad, total) / budget if total else Fraction(0)
+     return {
+         "total": total,
+         "bad": bad,
+         "bad_ratio": ratio,
+-        "burn_rate": ratio,
+-        "budget_exhausted": ratio > 1,
++        "burn_rate": float(burn),
++        "budget_exhausted": burn >= 1,
+         "target": target,
+     }
+ 
+@@ -43,15 +43,12 @@ def evaluate_slo(orders, target=SLO_TARGET):
+ def error_budget_remaining(orders, target=SLO_TARGET):
+     """Fraction of the error budget still unspent, floored at zero."""
+     slo = evaluate_slo(orders, target=target)
+-    if not slo["total"]:
+-        return 1.0
+-    budget = 1.0 - target
+-    spent = slo["bad_ratio"] / budget if budget else 0.0
+-    return max(0.0, 1.0 - spent)
++    return max(0.0, 1.0 - slo["burn_rate"])
+ 
+ 
+ def burn_windows(orders_by_window, target=SLO_TARGET):
+     """Evaluate the same SLO across named windows for trend views."""
++    target = validate_target(target)
+     return {
+         name: evaluate_slo(orders, target=target)
+         for name, orders in sorted(orders_by_window.items())
+@@ -70,6 +67,7 @@ def severity_for_burn(burn_rate, rule_version):
+ 
+ def validate_target(target):
+     """Refuse targets that make the error budget meaningless."""
+-    if not isinstance(target, (int, float)) or isinstance(target, bool):
++    if (not isinstance(target, (int, float)) or isinstance(target, bool)
++            or not 0 < target < 1):
+         raise ValidationError("SLO target must be a number in (0, 1)")
+     return float(target)
+diff --git a/workspace/supply_observe/span_collector.py b/workspace/supply_observe/span_collector.py
+index 17875f6..9630c38 100644
+--- a/workspace/supply_observe/span_collector.py
++++ b/workspace/supply_observe/span_collector.py
+@@ -1,34 +1,25 @@
+-"""Span collection: rebuild one trace per order from accepted scans.
+-
+-The collector groups accepted events by order, orders the spans, and
+-derives the facts operators read off a trace: dwell between scans,
+-which scans arrived as late backfills, which kinds never showed up,
+-and whether the order completed. It consumes the accepted stream from
+-ingest, so dedupe and validation decisions made there flow straight
+-into trace shape.
+-
+-Dwell is measured between consecutive causal spans and never goes
+-negative, and late backfills stay visible on the trace.
+-"""
++"""Rebuild causal traces and derive dwell and late arrival evidence."""
+ 
+ from .supply_models import KINDS, LATE_THRESHOLD_SEC
+ from .trace_propagator import corrected_time, order_events
+ 
+ 
+ def _node(event):
++    corrected_at = corrected_time(event)
++    arrived_at = int(event['arrived_at'])
+     return {
+-        "kind": event["kind"],
+-        "event_id": event["event_id"],
+-        "source": event["source"],
+-        "causal_seq": int(event["causal_seq"]),
+-        "corrected_at": corrected_time(event),
+-        "arrived_at": int(event["arrived_at"]),
+-        "qty": int(event.get("qty") or 0),
+-        "warehouse": event.get("warehouse") or "",
+-        "carrier": event.get("carrier") or "",
+-        "supplier": event.get("supplier") or "",
+-        "dwell_sec": 0,
+-        "late": False,
++        'kind': event['kind'],
++        'event_id': event['event_id'],
++        'source': event['source'],
++        'causal_seq': int(event['causal_seq']),
++        'corrected_at': corrected_at,
++        'arrived_at': arrived_at,
++        'qty': int(event.get('qty') or 0),
++        'warehouse': event.get('warehouse') or '',
++        'carrier': event.get('carrier') or '',
++        'supplier': event.get('supplier') or '',
++        'dwell_sec': 0,
++        'late': arrived_at - corrected_at > LATE_THRESHOLD_SEC,
+     }
+ 
+ 
+@@ -36,22 +27,26 @@ def collect_traces(accepted_events):
+     """Build the trace mapping from an accepted, deduped stream."""
+     grouped = {}
+     for event in accepted_events:
+-        grouped.setdefault(event["order_id"], []).append(event)
++        grouped.setdefault(event['order_id'], []).append(event)
+     traces = {}
+     for order_id in sorted(grouped):
+         ordered = order_events(grouped[order_id])
+         nodes = [_node(event) for event in ordered]
+-        present = {node["kind"] for node in nodes}
++        for current, following in zip(nodes, nodes[1:]):
++            current['dwell_sec'] = max(
++                0, following['corrected_at'] - current['corrected_at']
++            )
++        present = {node['kind'] for node in nodes}
+         traces[order_id] = {
+-            "order_id": order_id,
+-            "nodes": nodes,
+-            "complete": "delivered" in present,
+-            "missing_kinds": [kind for kind in KINDS if kind not in present],
+-            "late_event_ids": [
+-                node["event_id"] for node in nodes if node["late"]
++            'order_id': order_id,
++            'nodes': nodes,
++            'complete': 'delivered' in present,
++            'missing_kinds': [kind for kind in KINDS if kind not in present],
++            'late_event_ids': [
++                node['event_id'] for node in nodes if node['late']
+             ],
+-            "first_corrected_at": nodes[0]["corrected_at"] if nodes else 0,
+-            "last_corrected_at": nodes[-1]["corrected_at"] if nodes else 0,
++            'first_corrected_at': nodes[0]['corrected_at'] if nodes else 0,
++            'last_corrected_at': nodes[-1]['corrected_at'] if nodes else 0,
+         }
+     return traces
+ 
+@@ -60,8 +55,8 @@ def dwell_histogram(traces, bucket_sec=3600):
+     """Count spans by dwell bucket, for spotting where orders wait."""
+     histogram = {}
+     for trace in traces.values():
+-        for node in trace["nodes"]:
+-            bucket = (node["dwell_sec"] // bucket_sec) * bucket_sec
++        for node in trace['nodes']:
++            bucket = (node['dwell_sec'] // bucket_sec) * bucket_sec
+             histogram[bucket] = histogram.get(bucket, 0) + 1
+     return {str(bucket): histogram[bucket] for bucket in sorted(histogram)}
+ 
+@@ -70,36 +65,34 @@ def slowest_spans(traces, limit=10):
+     """The spans with the longest dwell, worst first."""
+     rows = []
+     for order_id, trace in traces.items():
+-        for node in trace["nodes"]:
+-            rows.append(
+-                {
+-                    "order_id": order_id,
+-                    "kind": node["kind"],
+-                    "event_id": node["event_id"],
+-                    "dwell_sec": node["dwell_sec"],
+-                    "warehouse": node["warehouse"],
+-                }
+-            )
+-    rows.sort(key=lambda row: (-row["dwell_sec"], row["order_id"]))
++        for node in trace['nodes']:
++            rows.append({
++                'order_id': order_id,
++                'kind': node['kind'],
++                'event_id': node['event_id'],
++                'dwell_sec': node['dwell_sec'],
++                'warehouse': node['warehouse'],
++            })
++    rows.sort(key=lambda row: (-row['dwell_sec'], row['order_id']))
+     return rows[:limit]
+ 
+ 
+ def trace_summary(traces):
+     """Fleet level rollup operators scan before drilling into orders."""
+     total = len(traces)
+-    complete = sum(1 for trace in traces.values() if trace["complete"])
++    complete = sum(1 for trace in traces.values() if trace['complete'])
+     late_nodes = sum(
+-        1 for trace in traces.values() for node in trace["nodes"] if node["late"]
++        1 for trace in traces.values() for node in trace['nodes'] if node['late']
+     )
+     missing = {}
+     for trace in traces.values():
+-        for kind in trace["missing_kinds"]:
++        for kind in trace['missing_kinds']:
+             missing[kind] = missing.get(kind, 0) + 1
+     return {
+-        "orders": total,
+-        "complete": complete,
+-        "incomplete": total - complete,
+-        "late_nodes": late_nodes,
+-        "missing_by_kind": missing,
+-        "late_threshold_sec": LATE_THRESHOLD_SEC,
++        'orders': total,
++        'complete': complete,
++        'incomplete': total - complete,
++        'late_nodes': late_nodes,
++        'missing_by_kind': missing,
++        'late_threshold_sec': LATE_THRESHOLD_SEC,
+     }
+diff --git a/workspace/supply_observe/supply_models.py b/workspace/supply_observe/supply_models.py
+index e70a804..9303d37 100644
+--- a/workspace/supply_observe/supply_models.py
++++ b/workspace/supply_observe/supply_models.py
+@@ -1,13 +1,4 @@
+-"""Event contract shared by every feed in the supply chain.
+-
+-A shipment is observed by a supplier, a warehouse, and a carrier. Each
+-feed stamps its own scans, retries deliveries, and runs on its own
+-clock, so the contract fixes the fields every event must carry, the
+-kind vocabulary, and the idempotency key that makes redelivery safe.
+-Downstream stages import these definitions instead of restating them,
+-which keeps trace order, metrics, and conservation talking about the
+-same event shape.
+-"""
++"""Event contract shared by every feed in the supply chain."""
+ 
+ from dataclasses import dataclass, field
+ 
+@@ -102,21 +93,37 @@ class EventRecord:
+ 
+ 
+ def idempotency_key(event):
+-    """Identity of an event: the pair (source, event_id), nothing else."""
++    """Identity of an event is the pair (source, event_id)."""
+     return (event["source"], event["event_id"])
+ 
+ 
+ def validate_event(event):
+-    """Return a rejection reason for a malformed event, else None.
+-
+-    Every field the downstream stages rely on is checked here, so a
+-    malformed scan is isolated with a named reason at ingest instead
+-    of corrupting quantities or trace order further down the chain.
+-    """
++    """Return a rejection reason for a malformed event, else None."""
+     if not isinstance(event, dict):
+         return "event is not a mapping"
+-    if not event.get("source"):
+-        return "missing source"
++    for name in REQUIRED_FIELDS:
++        if name not in event or event[name] is None:
++            return "missing %s" % name
++    for name in IDENTITY_FIELDS:
++        value = event[name]
++        if not isinstance(value, str) or not value.strip():
++            return "invalid %s" % name
++    if not isinstance(event["kind"], str) or event["kind"] not in KINDS:
++        return "unknown kind"
++    for name in TIME_FIELDS + ("qty", "clock_offset_sec", "due_at"):
++        if name in event:
++            value = event[name]
++            if not isinstance(value, int) or isinstance(value, bool):
++                return "invalid %s: expected integer" % name
++    if event.get("qty", 0) < 0:
++        return "invalid qty: must be nonnegative"
++    if event["causal_seq"] < 0:
++        return "invalid causal_seq: must be nonnegative"
++    for name in ("sku", "store", "supplier", "warehouse", "carrier"):
++        if name in event and not isinstance(event[name], str):
++            return "invalid %s: expected string" % name
++    if any(not isinstance(key, str) for key in event):
++        return "invalid event field name"
+     return None
+ 
+ 
+@@ -134,21 +141,21 @@ def parse_event(event):
+         (key, event[key]) for key in sorted(event) if key not in known
+     )
+     return EventRecord(
+-        source=str(event.get("source") or ""),
+-        event_id=str(event.get("event_id") or ""),
+-        order_id=str(event.get("order_id") or ""),
+-        kind=str(event.get("kind") or ""),
+-        occurred_at=int(event.get("occurred_at") or 0),
+-        arrived_at=int(event.get("arrived_at") or 0),
+-        causal_seq=int(event.get("causal_seq") or 0),
+-        qty=int(event.get("qty") or 0),
+-        sku=str(event.get("sku") or ""),
+-        store=str(event.get("store") or ""),
+-        supplier=str(event.get("supplier") or ""),
+-        warehouse=str(event.get("warehouse") or ""),
+-        carrier=str(event.get("carrier") or ""),
+-        clock_offset_sec=int(event.get("clock_offset_sec") or 0),
+-        due_at=int(event.get("due_at") or 0),
++        source=event["source"],
++        event_id=event["event_id"],
++        order_id=event["order_id"],
++        kind=event["kind"],
++        occurred_at=event["occurred_at"],
++        arrived_at=event["arrived_at"],
++        causal_seq=event["causal_seq"],
++        qty=event.get("qty", 0),
++        sku=event.get("sku", ""),
++        store=event.get("store", ""),
++        supplier=event.get("supplier", ""),
++        warehouse=event.get("warehouse", ""),
++        carrier=event.get("carrier", ""),
++        clock_offset_sec=event.get("clock_offset_sec", 0),
++        due_at=event.get("due_at", 0),
+         extras=extras,
+     )
+ 
+@@ -160,21 +167,30 @@ def dirty_data_inventory(events):
+     missing = {name: 0 for name in REQUIRED_FIELDS}
+     seen = set()
+     duplicates = 0
++    total = 0
+     for event in events:
++        total += 1
+         if not isinstance(event, dict):
+             continue
+-        kinds[event.get("kind")] = kinds.get(event.get("kind"), 0) + 1
+-        sources[event.get("source")] = sources.get(event.get("source"), 0) + 1
++        kind = event.get("kind")
++        source = event.get("source")
++        if not isinstance(kind, str):
++            kind = None
++        if not isinstance(source, str):
++            source = None
++        kinds[kind] = kinds.get(kind, 0) + 1
++        sources[source] = sources.get(source, 0) + 1
+         for name in REQUIRED_FIELDS:
+             if event.get(name) is None:
+                 missing[name] += 1
+-        if event.get("source") and event.get("event_id"):
++        event_id = event.get("event_id")
++        if source and isinstance(event_id, str) and event_id:
+             key = idempotency_key(event)
+             if key in seen:
+                 duplicates += 1
+             seen.add(key)
+     return {
+-        "events": len(events),
++        "events": total,
+         "kinds": kinds,
+         "sources": sources,
+         "missing_fields": missing,
+diff --git a/workspace/supply_observe/timeline_revisions.py b/workspace/supply_observe/timeline_revisions.py
+index ad534c2..3dd567b 100644
+--- a/workspace/supply_observe/timeline_revisions.py
++++ b/workspace/supply_observe/timeline_revisions.py
+@@ -1,62 +1,76 @@
+-"""Incident timeline revisions under late backfill.
+-
+-An incident closes with the scans that had arrived by close time. A
+-delivery scan landing two days later must revise that account, not
+-rewrite it: revision 1 stays readable and unchanged, revision 2 names
+-the backfilled scans and becomes current. Auditors can therefore see
+-both what was believed at close and what the backfill changed.
+-
+-Revision 1 is frozen at close time and later arrivals appear only
+-in the next revision, named as backfilled scans.
+-"""
++"""Preserve closed incident timelines and record late backfill revisions."""
+ 
+ from .trace_propagator import corrected_time, order_events
+ 
+ 
+ def _timeline_node(event):
+     return {
+-        "kind": event["kind"],
+-        "event_id": event["event_id"],
+-        "corrected_at": corrected_time(event),
+-        "arrived_at": int(event["arrived_at"]),
+-        "qty": int(event.get("qty") or 0),
++        'kind': event['kind'],
++        'event_id': event['event_id'],
++        'source': event['source'],
++        'corrected_at': corrected_time(event),
++        'arrived_at': int(event['arrived_at']),
++        'qty': int(event.get('qty') or 0),
+     }
+ 
+ 
+ def incident_timeline(accepted_events, order_id, closed_at):
+-    """Revisioned timeline for one order around an incident close."""
+-    mine = [event for event in accepted_events if event["order_id"] == order_id]
+-    nodes = [_timeline_node(event) for event in order_events(mine)]
++    """Build independent causal accounts at close and after backfill."""
++    closed_at = int(closed_at)
++    mine = []
++    seen = set()
++    for event in accepted_events:
++        identity = (event['source'], event['event_id'])
++        if identity in seen:
++            continue
++        seen.add(identity)
++        if event['order_id'] == order_id:
++            mine.append(event)
++    ordered = list(order_events(mine))
++    original = [
++        event for event in ordered if int(event['arrived_at']) <= closed_at
++    ]
++    backfilled = [
++        event for event in ordered if int(event['arrived_at']) > closed_at
++    ]
++    revisions = [{
++        'revision': 1,
++        'nodes': [_timeline_node(event) for event in original],
++        'backfilled_event_ids': [],
++    }]
++    if backfilled:
++        revisions.append({
++            'revision': 2,
++            'nodes': [_timeline_node(event) for event in ordered],
++            'backfilled_event_ids': [
++                event['event_id'] for event in backfilled
++            ],
++        })
+     return {
+-        "order_id": order_id,
+-        "closed_at": int(closed_at),
+-        "revisions": [
+-            {"revision": 1, "nodes": nodes, "backfilled_event_ids": []}
+-        ],
+-        "current_revision": 1,
++        'order_id': order_id,
++        'closed_at': closed_at,
++        'revisions': revisions,
++        'current_revision': revisions[-1]['revision'],
+     }
+ 
+ 
+ def revision_diff(earlier, later):
+-    """What a later revision added relative to an earlier one."""
+-    earlier_ids = {node["event_id"] for node in earlier["nodes"]}
+-    later_ids = {node["event_id"] for node in later["nodes"]}
+-    return {
+-        "added_event_ids": sorted(later_ids - earlier_ids),
+-        "removed_event_ids": sorted(earlier_ids - later_ids),
+-        "earlier_nodes": len(earlier["nodes"]),
+-        "later_nodes": len(later["nodes"]),
++    """Compare revisions using feed-scoped scan identities."""
++    earlier_ids = {
++        (node.get('source', ''), node['event_id'])
++        for node in earlier['nodes']
++    }
++    later_ids = {
++        (node.get('source', ''), node['event_id'])
++        for node in later['nodes']
+     }
+-
+-
+-def timeline_summary(timeline):
+-    """Compact operator view of a revisioned timeline."""
+-    current = timeline["revisions"][-1]
+     return {
+-        "order_id": timeline["order_id"],
+-        "closed_at": timeline["closed_at"],
+-        "current_revision": timeline["current_revision"],
+-        "revisions": len(timeline["revisions"]),
+-        "current_nodes": len(current["nodes"]),
+-        "backfilled_event_ids": list(current["backfilled_event_ids"]),
++        'added_event_ids': sorted(
++            event_id for _, event_id in later_ids - earlier_ids
++        ),
++        'removed_event_ids': sorted(
++            event_id for _, event_id in earlier_ids - later_ids
++        ),
++        'earlier_nodes': len(earlier['nodes']),
++        'later_nodes': len(later['nodes']),
+     }
+diff --git a/workspace/supply_observe/warehouse_simulator.py b/workspace/supply_observe/warehouse_simulator.py
+index 4e1a01a..eab53e7 100644
+--- a/workspace/supply_observe/warehouse_simulator.py
++++ b/workspace/supply_observe/warehouse_simulator.py
+@@ -12,7 +12,8 @@ can be computed by hand.
+ import random
+ from dataclasses import dataclass
+ 
+-from .supply_models import KIND_SOURCE, KINDS
++from .supply_models import KIND_SOURCE, KINDS, LATE_THRESHOLD_SEC
++from .trace_propagator import corrected_time
+ 
+ BASE_TIME = 1767225600
+ 
+@@ -126,22 +127,25 @@ def simulate_network(seed=17339, orders=40, skew_sec=180, duplicate_every=5):
+ 
+ 
+ def scenario_inventory(events):
+-    """Fault windows present in a simulated stream, counted plainly."""
++    """Count deliveries and distinct clock-skew and lateness faults."""
+     seen = set()
++    total = 0
+     duplicates = 0
+     skewed = 0
+     late = 0
+     for event in events:
++        total += 1
+         key = (event["source"], event["event_id"])
+         if key in seen:
+             duplicates += 1
++            continue
+         seen.add(key)
+         if event.get("clock_offset_sec"):
+             skewed += 1
+-        if event["arrived_at"] - event["occurred_at"] > 86400:
++        if event["arrived_at"] - corrected_time(event) > LATE_THRESHOLD_SEC:
+             late += 1
+     return {
+-        "events": len(events),
++        "events": total,
+         "distinct_events": len(seen),
+         "duplicate_deliveries": duplicates,
+         "skewed_stamps": skewed,

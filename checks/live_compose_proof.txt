@@ -1,0 +1,137 @@
+# Live Docker Verification Proof (#17339 V3.0.0)
+
+- Static AST Reachability: {'pkg': 'supply_observe', 'entries': ['http_service', 'pipeline', 'seed'], 'total_modules': 20, 'reachable_count': 20, 'orphans': []}
+- Exact Duplicate Code/SQL Files: 0
+- Compose Services: ['db', 'cache', 'api', 'solve', 'verify'] (valid=True, drivers_match=True)
+- Patch Divergence (`reference.patch` vs `alt_impl.patch`): SequenceMatcher = 0.105
+- Solve Container Isolation: True
+
+## NOP (Untouched Starter)
+- runner: live_docker_compose
+- verify_rc: 1
+- tail:
+30, in test_late_backfill_flagged
+    self.assertEqual(trace["late_event_ids"], [events[-1]["event_id"]])
+AssertionError: Lists differ: [] != ['e-ord-1-6']
+
+Second list contains 1 additional elements.
+First extra element 0:
+'e-ord-1-6'
+
+- []
++ ['e-ord-1-6']
+
+----------------------------------------------------------------------
+Ran 67 tests in 0.897s
+
+FAILED (failures=32, errors=1)
+--- STDOUT ---
+Y db/init /workspace/db/init
+#12 CACHED
+
+#13 [7/9] COPY fixtures /workspace/fixtures
+#13 CACHED
+
+#14 [9/9] RUN useradd --create-home observer && chown -R observer:observer /workspace
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers 0.0s done
+#15 exporting manifest sha256:65eb7b67025f2521d5542f5fac92c3ce3a590c2cc35f678b817dfbdb47cd4093 0.0s done
+#15 exporting config sha256:a31f4612d1a11915eb27c0307157149575d0f5b078c3f2acf9106e44b6bb87f4 0.0s done
+#15 exporting attestation manifest sha256:3a542f9afc383f771450942e371bd620b8ddac624e46c8f4d2878bd3ea225a51 0.0s done
+#15 exporting manifest list sha256:e27f05f5230eb6a7286668a4d51ac90f40d6df576c59366d658897f70d6acf1f
+#15 exporting manifest list sha256:e27f05f5230eb6a7286668a4d51ac90f40d6df576c59366d658897f70d6acf1f 0.0s done
+#15 naming to docker.io/library/v3live17339nop-verify:latest 0.0s done
+#15 unpacking to docker.io/library/v3live17339nop-verify:latest 0.0s done
+#15 DONE 0.2s
+
+#16 resolving provenance for metadata file
+#16 DONE 0.0s
+
+## Oracle Reference Solution
+- runner: live_docker_compose
+- verify_rc: 0
+- live_pg_proof:
+12
+22
+- live_redis_proof:
+0
+total_commands_processed:40
+keyspace_hits:3
+keyspace_misses:0
+- tail:
+gap_to_next_node) ... ok
+test_dwell_never_negative (test_outputs.TraceTests.test_dwell_never_negative) ... ok
+test_late_backfill_flagged (test_outputs.TraceTests.test_late_backfill_flagged) ... ok
+test_missing_kinds_reported (test_outputs.TraceTests.test_missing_kinds_reported) ... ok
+
+----------------------------------------------------------------------
+Ran 67 tests in 1.564s
+
+OK
+--- STDOUT ---
+[2/9] WORKDIR /workspace
+#12 CACHED
+
+#13 [3/9] COPY requirements.lock /workspace/requirements.lock
+#13 CACHED
+
+#14 [9/9] RUN useradd --create-home observer && chown -R observer:observer /workspace
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers 0.0s done
+#15 exporting manifest sha256:7779189789c27b1d0121a22ed5c95120b6b3fb70052e289e2ab5d1c933a3065a done
+#15 exporting config sha256:fa72f93c1706df45e2d596db32b91d29d0ee668894dad96fa27c75762110b846 done
+#15 exporting attestation manifest sha256:a979b41d21fb819e101cb11571d0e6baf050d637b90f36c3b996602385b9f2e4 0.0s done
+#15 exporting manifest list sha256:a64c7a2e12dd254a5468a5525dd408c6fa4c811b6ecacf979b51cf24a98a0b41
+#15 exporting manifest list sha256:a64c7a2e12dd254a5468a5525dd408c6fa4c811b6ecacf979b51cf24a98a0b41 0.0s done
+#15 naming to docker.io/library/v3live17339oracle-verify:latest done
+#15 unpacking to docker.io/library/v3live17339oracle-verify:latest done
+#15 DONE 0.1s
+
+#16 resolving provenance for metadata file
+#16 DONE 0.0s
+
+## Alternative Independent Solution
+- runner: live_docker_compose
+- verify_rc: 0
+- tail:
+gap_to_next_node) ... ok
+test_dwell_never_negative (test_outputs.TraceTests.test_dwell_never_negative) ... ok
+test_late_backfill_flagged (test_outputs.TraceTests.test_late_backfill_flagged) ... ok
+test_missing_kinds_reported (test_outputs.TraceTests.test_missing_kinds_reported) ... ok
+
+----------------------------------------------------------------------
+Ran 67 tests in 2.067s
+
+OK
+--- STDOUT ---
+uction.md /workspace/instruction.md
+#10 CACHED
+
+#11 [3/9] COPY requirements.lock /workspace/requirements.lock
+#11 CACHED
+
+#12 [6/9] COPY db/init /workspace/db/init
+#12 CACHED
+
+#13 [2/9] WORKDIR /workspace
+#13 CACHED
+
+#14 [9/9] RUN useradd --create-home observer && chown -R observer:observer /workspace
+#14 CACHED
+
+#15 exporting to image
+#15 exporting layers done
+#15 exporting manifest sha256:337c364403b96947ba5c65fbaddfebb9e90237ffd718acec9f513a8416962360 done
+#15 exporting config sha256:4b2b15c54dcbe28872b4c5246e9e196a2cb1d1109ffd585df1ae50238fa48193 done
+#15 exporting attestation manifest sha256:6bab4ea3e384656178514dedc64930148611c2a2ebc538e19018177cf46990a0 0.0s done
+#15 exporting manifest list sha256:7c0ba055986e119cb0dd36459d68ff87aa2e97f8113b077f1c464e4a7b1e706b 0.0s done
+#15 naming to docker.io/library/v3live17339alt-verify:latest done
+#15 unpacking to docker.io/library/v3live17339alt-verify:latest 0.0s done
+#15 DONE 0.2s
+
+#16 resolving provenance for metadata file
+#16 DONE 0.0s
